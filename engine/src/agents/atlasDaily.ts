@@ -9,6 +9,7 @@ import type { AirtableClient } from '../providers/airtable.js';
 import { buildRows, clientIndex, containerIds, readCampaignsSource, type CampaignRow, type Step } from '../hq/campaigns.js';
 import { agencyRate, campaignHow, type HowCampaign } from '../hq/today.js';
 import { saveReport } from '../hq/reports.js';
+import { sendingAccountsView } from '../hq/sendingAccounts.js';
 import { numberEmoji, shortClient } from './ada.js';
 
 export type Light = '🔴' | '🟡' | '🟢';
@@ -23,6 +24,8 @@ export interface ClientView {
   full: { ok: boolean | null; text: string }; live: ViewItem[]; next: ViewItem[];
   /** "Atlas thinks" (Alex 2026-12-10: "what Atlas thinks, basically as a client success manager"): up to 3 plain-code notes. */
   thoughts?: string[];
+  /** Round 6: sending capacity (used vs what the inboxes can send), why not full, when the next campaign is due; the client's live totals. */
+  capacity?: { ok: boolean | null; text: string; why: string; due: string }; stats?: string;
 }
 export interface ClientBlock { client: string; light: Light; lines: string[]; focus: string; view: ClientView }
 const FINISHING = 0.95;
@@ -153,20 +156,32 @@ export function mergeHalves(halves: CampaignRow[], all: CampaignRow[], how: Map<
   return { live: out, how: h2 };
 }
 
-export function clientBlock(client: string, rows: CampaignRow[], how0: Map<string, HowCampaign>, agency?: number): ClientBlock {
+/** A client's sending capacity: the daily limits of its usable inboxes and how much of it campaigns use now (sendingAccounts). */
+export interface Capacity { total: number; used: number; free: number; ready: number }
+const STALE_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+/**
+ * One client (Alex 2026-12-10, round 6: "are we sending at the full capability? … if not, why … what is being worked
+ * on, when is it due … the stats of what just launched or is sending … no old slop"). Pure.
+ * - capacity: emails a day used vs what the client's inboxes can send, and why not full;
+ * - focus: only what needs Alex (a failed launch, an approved campaign to launch, bounce with no auto-pause, nothing
+ *   planned while inboxes sit free); work an agent or the client is doing is shown, not put on his list;
+ * - live: one row per sending campaign with its plain numbers; next: what is being worked on (touched in the last 7
+ *   days), with the date the next campaign is due.
+ */
+export function clientBlock(client: string, rows: CampaignRow[], how0: Map<string, HowCampaign>, agency?: number, cap?: Capacity, nowMs = Date.now()): ClientBlock {
   const skip = containerIds(rows);
   const halves = rows.filter((r) => r.group === 'live' && !skip.has(r.id) && !r.test);
   const { live, how } = mergeHalves(halves, rows, how0, agency);
   const finishing = live.filter((r) => r.progress >= FINISHING);
   const sending = live.filter((r) => r.progress < FINISHING);
-  // One line per campaign (Alex 2026-12-10, "is it duplicate?"): a main record and its "- Direct" / "- Generic" parts
-  // are one campaign; the part that says the most wins (failed > being built > ready), the main record on a tie.
+  const fresh = (r: CampaignRow) => !r.lastChange || nowMs - Date.parse(r.lastChange) < STALE_DAYS * DAY_MS;
+  // One line per campaign: a main record and its "- Direct" / "- Generic" parts are one campaign (failed > being built > ready).
   const rank = { failed: 0, building: 1, ready: 2 } as const;
   const byBase = new Map<string, { r: CampaignRow; s: ReturnType<typeof buildState> }>();
-  // A main record whose "- Direct" / "- Generic" parts are live is that live campaign, not a next one (Alex 2026-12-10:
-  // MJJ's live "US Jewelry Brands" showed again under Next up). Kept only when its build or launch failed (a half not sent).
   const liveBases = new Set(halves.filter((r) => baseName(r.name) !== r.name).map((r) => baseName(r.name)));
-  const nextUp = (x: CampaignRow) => x.group === 'building' && !x.old && !x.test
+  const nextUp = (x: CampaignRow) => x.group === 'building' && !x.old && !x.test && fresh(x)
     && (!liveBases.has(baseName(x.name)) || x.steps.find((st) => st.key === 'launch')?.state === 'bad');
   for (const r of rows.filter(nextUp)) {
     const b = { r, s: buildState(r.steps) };
@@ -175,167 +190,141 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
     const better = !e || rank[b.s.kind] < rank[e.s.kind] || (rank[b.s.kind] === rank[e.s.kind] && r.name === k && e.r.name !== k);
     if (better) byBase.set(k, b);
   }
-  // Then each winner once, plus any other record with exactly the winner's name (a real repeat, shown "×2").
   const building = rows.filter(nextUp)
     .filter((x) => { const w = byBase.get(baseName(x.name))!; return w.r.id === x.id || (x.name === w.r.name && baseName(x.name) === x.name); })
     .map((r) => ({ r: { ...r, name: baseName(r.name) }, s: byBase.get(baseName(r.name))!.r.id === r.id ? byBase.get(baseName(r.name))!.s : buildState(r.steps) }));
   const ready = building.filter((b) => b.s.kind === 'ready');
   const failed = building.filter((b) => b.s.kind === 'failed');
-  // A live campaign whose other half failed is one campaign (Alex 2026-12-10: "we're launching 2 Human campaigns, why
-  // are there 8"): it shows once, under Live, with the failed half's reason, not again under Next up.
-  const halfFailed = new Map(failed.filter((b) => liveBases.has(baseName(b.r.name))).map((b) => [baseName(b.r.name), b.s.where]));
-  const failedNext = failed.filter((b) => !halfFailed.has(baseName(b.r.name)));
-  const inWork0 = building.filter((b) => b.s.kind === 'building');
-  // Drafts nobody has started (no list yet) are one line, not a row each.
-  const isDraft = (b: (typeof building)[number]) => /^draft$/i.test(b.r.status) && /^list: not started/.test(b.s.where);
-  const drafts = inWork0.filter(isDraft);
-  const inWork = inWork0.filter((b) => !isDraft(b));
+  const halfFailed = failed.filter((b) => liveBases.has(baseName(b.r.name)));
+  const failedNext = failed.filter((b) => !liveBases.has(baseName(b.r.name)));
+  const inWork = building.filter((b) => b.s.kind === 'building');
+  const withClient = inWork.filter((b) => b.s.where.startsWith('client OK'));
   const h = (r: CampaignRow) => how.get(r.id);
 
+  // When the next campaign is due: the first "launch next by" of what is sending (60% rule / inboxes free).
   const spare = sending.filter((r) => r.launchBy.now);
   const known = sending.filter((r) => r.launchBy.date);
+  const due = sending.map((r) => r.launchBy.date).filter((d): d is string => !!d).sort()[0];
   const nextDay = known.filter((r) => !r.launchBy.now).map((r) => r.launchBy.date!).sort()[0];
   const fullView: ClientView['full'] = !sending.length ? { ok: false, text: 'Nothing sending new leads' }
     : spare.length ? { ok: false, text: `Inboxes have spare room since ${md(spare.map((r) => r.launchBy.date!).sort()[0])}` }
       : known.length ? { ok: true, text: nextDay ? `Full until about ${md(nextDay)}` : 'Full volume' }
         : { ok: null, text: 'Volume UNKNOWN' };
-  const full = !sending.length ? '❌ nothing sending new leads'
-    : spare.length ? `❌ inboxes have spare room since ${md(spare.map((r) => r.launchBy.date!).sort()[0])}`
-      : known.length ? `✅${nextDay ? ` until about ${md(nextDay)}` : ''}`
-        : 'UNKNOWN';
 
-  // Over 4% bounce (Alex 2026-12-10: "don't pause those, they will pause themselves if they don't have the skip bounce
-  // on"): only a campaign with Skip Bounce Pause on is a to-do (red); the rest pause themselves (shown, amber, no to-do).
+  // Capacity (Alex: "100 accounts × 15 a day = 1,500 a day. If that is not being hit, why?").
+  const pctUsed = cap && cap.total > 0 ? cap.used / cap.total : null;
+  const capOk = pctUsed === null ? fullView.ok : pctUsed >= 0.9 && !spare.length;
+  const why = capOk ? '' : !live.length ? 'nothing is sending'
+    : spare.length ? `${nm(spare[0])} has passed 60% and its inboxes are free for the next campaign`
+      : cap && cap.free > 0 ? `${num(cap.free)} a day sits on free inboxes` : '';
+  const plan = ready.length ? `${nm(ready[0].r)} is approved and ready to launch`
+    : inWork.length ? `next up: ${nm(inWork[0].r)} (${inWork[0].s.where})`
+      : failedNext.length ? `${nm(failedNext[0].r)} failed: ${failedNext[0].s.where}` : 'nothing is being built';
+  const capacity = {
+    ok: capOk,
+    text: cap && cap.total > 0 ? `Sending ${num(cap.used)} of ${num(cap.total)} a day (${Math.round(pctUsed! * 100)}%)` : fullView.text,
+    why: capOk ? '' : [why, plan].filter(Boolean).join('; '),
+    due: due ? md(due) : '',
+  };
+
   const bounce = live.filter((r) => r.bounce > 4).sort((a, b) => b.bounce - a.bounce);
   const noPause = bounce.filter((r) => r.skipBouncePause);
   const autoPause = bounce.filter((r) => !r.skipBouncePause);
-  const finishingOk = finishing.filter((r) => r.bounce <= 4);
-  const fin = (r: CampaignRow & { bounceHalf?: string }) => { const t = [r.bounceHalf ? `${r.bounceHalf} half` : '', r.progress >= FINISHING ? 'finishing' : ''].filter(Boolean).join(', '); return t ? ` (${t})` : ''; };
   const look = sending.filter((r) => h(r)?.how === 'look' && r.bounce <= 4);
-  const well = sending.filter((r) => h(r)?.how === 'well' && r.bounce <= 4);
-  const pace = sending.filter((r) => (h(r)?.how === 'pace' || !h(r)) && r.bounce <= 4); // no verdict = shown as on pace, never dropped
-  const early = sending.filter((r) => h(r)?.how === 'time' && r.bounce <= 4);
-  const planNext = sending.filter((r) => r.progress >= 0.6 && !r.planned);
-  const rate = (r: CampaignRow) => (r.interested ? `1 interested per ${num(Math.round(r.sent / r.interested))} sent` : `0 interested in ${num(r.sent)} sent`);
+  const fix = (b: (typeof failed)[number]) => (b.s.where.startsWith('build or') ? `Fix the failed launch of ${nm(b.r)}` : `Fix ${nm(b.r)}: ${b.s.where}`);
 
-  const focus = noPause.length ? `Check ${nm(noPause[0])}: ${pct(noPause[0].bounce)} bounce${fin(noPause[0])} and Skip Bounce Pause is on, so it won't pause itself${noPause.length > 1 ? ` (+${noPause.length - 1} more)` : ''}`
-    : !sending.length && ready.length ? `Launch ${nm(ready[0].r)}: approved, ${ready[0].s.where}`
-      : !sending.length && failed.length ? (failed[0].s.where.startsWith("build or") ? `Fix the failed launch of ${nm(failed[0].r)}` : `Fix ${nm(failed[0].r)}: ${failed[0].s.where}`)
-        : !sending.length && inWork.length ? `Nothing sending: finish ${nm(inWork[0].r)} (${inWork[0].s.where})`
-          : !sending.length ? 'Nothing sending and nothing being built: plan the next campaign'
-            : failed.length ? (failed[0].s.where.startsWith("build or") ? `Fix the failed launch of ${nm(failed[0].r)}` : `Fix ${nm(failed[0].r)}: ${failed[0].s.where}`)
-              : spare.length && ready.length ? `Inboxes have room: launch ${nm(ready[0].r)} (approved)`
-                : spare.length && inWork.length ? `Inboxes have room: finish ${nm(inWork[0].r)} (${inWork[0].s.where})`
-                  : spare.length ? 'Inboxes have room: plan the next campaign'
-                    : look.length ? `Look at ${nm(look[0])}: ${rate(look[0])}`
-                      : planNext.length && !building.length ? `${nm(planNext[0])} is ${Math.round(planNext[0].progress * 100)}% sent: plan the next one`
-                        : '';
-  const light: Light = !sending.length || noPause.length || failed.length ? '🔴' : autoPause.length || spare.length || look.length || (planNext.length && !building.length) ? '🟡' : '🟢';
+  // Do first: only what needs Alex. An agent's or the client's step is shown on the card, not put on his list.
+  const focus = noPause.length ? `Check ${nm(noPause[0])}: ${pct(noPause[0].bounce)} bounce and Skip Bounce Pause is on, so it won't pause itself`
+    : failed.length ? fix(failed[0])
+      : !capOk && ready.length ? `Launch ${nm(ready[0].r)}: approved, ${capacity.text.toLowerCase()}`
+        : !capOk && !building.length ? `Plan the next campaign: ${capacity.text.toLowerCase()}, nothing is being built`
+          : '';
+  const light: Light = focus ? '🔴' : !capOk || autoPause.length || look.length ? '🟡' : '🟢';
 
-  const thoughts = clientThoughts({ live, sending, focus, autoPause, look, planNext, building: building.length, agency });
-  const lines: string[] = [];
-  lines.push(`Sending: ${sending.length} · Finishing: ${finishing.length} · Full volume: ${full}`);
-  if (focus) lines.push(`👉 ${focus}`);
-  const section = (title: string, items: string[]) => { if (items.length) lines.push('', `_${title}_`, ...items.map((x) => `• ${x}`)); };
-  if (thoughts.length) lines.push('', '_Atlas thinks_', ...thoughts.map((x) => `💡 ${x}`));
-  section('Live', [
-    ...noPause.map((r) => `🛑 ${nm(r)}: ${pct(r.bounce)} bounce${fin(r)}, Skip Bounce Pause on (won't pause itself)`),
-    ...autoPause.map((r) => `⏸ ${nm(r)}: ${pct(r.bounce)} bounce${fin(r)}, pauses itself`),
-    ...look.map((r) => `⚠️ ${nm(r)}: ${rate(r)}`),
-    ...well.map((r) => `✅ ${nm(r)}: ${rate(r)}`),
-    ...pace.map((r) => `➖ ${nm(r)}: ${rate(r)}`),
-    ...(early.length > 3 ? [`⏳ ${early.length} too early to judge (under 500 sent each)`] : early.map((r) => `⏳ ${nm(r)}: ${num(r.sent)} sent, too early`)),
-    ...finishingOk.map((r) => `🏁 ${nm(r)}: finishing, ${r.interested} interested, ${r.booked} booked`),
-    ...live.filter((r) => halfFailed.has(baseName(r.name))).map((r) => `❌ ${nm(r)}: ${halfFailed.get(baseName(r.name))}`),
-  ]);
-  section('Approved, ready to launch', once(ready.map((b) => ({ name: nm(b.r), note: '' }))));
-  section('Failed', once(failedNext.map((b) => ({ name: nm(b.r), note: b.s.where }))));
-  section('Being built', once(inWork.map((b) => ({ name: nm(b.r), note: b.s.where }))));
-  if (drafts.length) section('Drafts', [`${drafts.length} not started: ${drafts.map((b) => nm(b.r)).join(' · ')}`]);
+  // History for "Atlas thinks": the client's own rate, not only the agency's (Alex: "Human Marketing's niche is harder").
+  const hist = rows.filter((r) => (r.group === 'live' || r.group === 'done') && !skip.has(r.id) && !r.test && r.sent >= 500);
+  const histSent = hist.reduce((a, r) => a + r.sent, 0);
+  const own = histSent >= 2000 ? hist.reduce((a, r) => a + r.interested, 0) / histSent : undefined;
+  const thoughts = clientThoughts({ live, sending, focus, autoPause, own, agency });
+
+  const recent = (r: CampaignRow) => !!r.started && nowMs - Date.parse(r.started) < STALE_DAYS * DAY_MS;
   const item = (tone: ViewItem['tone'], tag: string, r: CampaignRow | null, name: string, detail: string): ViewItem => {
     const p = r ? nameParts(r.name) : null;
     return { tone, tag, name: p?.title ?? name, detail, n: 1, ...(p?.sub ? { sub: p.sub } : {}), ...(r ? { id: r.id } : {}) };
   };
-  const live1 = (tone: ViewItem['tone'], tag: string, r: CampaignRow, pre = '') => {
-    const half = halfFailed.get(baseName(r.name));
-    return item(tone, tag, r, '', `${half ? `${half} · ` : ''}${pre}${statsLine(r)}`);
-  };
+  const liveTag = (r: CampaignRow & { bounceHalf?: string }): [ViewItem['tone'], string] =>
+    noPause.includes(r) ? ['bad', 'No auto-pause'] : autoPause.includes(r) ? ['warn', 'Pauses itself']
+      : recent(r) ? ['good', `Launched ${md(r.started)}`] : r.progress >= FINISHING ? ['done', 'Finishing'] : ['plain', `${Math.round(r.progress * 100)}% sent`];
+  const dueNote = capacity.due ? ` · due ${capacity.due}` : '';
   const group = (tone: ViewItem['tone'], tag: string, items: { r: CampaignRow; note: string }[]) => {
     const m = new Map<string, ViewItem>();
     for (const x of items) { const k = `${x.r.name}|${x.note}`; const e = m.get(k); if (e) e.n++; else m.set(k, item(tone, tag, x.r, '', x.note)); }
     return [...m.values()];
   };
   const view: ClientView = {
-    client, light: light === '🔴' ? 'red' : light === '🟡' ? 'amber' : 'green', focus, sending: sending.length, finishing: finishing.length, full: fullView, thoughts,
-    live: [
-      ...noPause.map((r) => live1('bad', 'No auto-pause', r, `${pct(r.bounce)} bounce${fin(r)}, Skip Bounce Pause on · `)),
-      ...autoPause.map((r) => live1('warn', 'Pauses itself', r, `${pct(r.bounce)} bounce${fin(r)} · `)),
-      ...look.map((r) => live1('warn', 'Needs a look', r)),
-      ...well.map((r) => live1('good', 'Doing well', r)),
-      ...pace.map((r) => live1('plain', 'On pace', r)),
-      ...(early.length > 3 ? [item('early', 'Too early', null, `${early.length} campaigns`, 'under 500 sent each')] : early.map((r) => live1('early', 'Too early', r))),
-      ...finishingOk.map((r) => live1('done', 'Finishing', r)),
-    ],
+    client, light: light === '🔴' ? 'red' : light === '🟡' ? 'amber' : 'green', focus, sending: sending.length, finishing: finishing.length, full: fullView, capacity, thoughts,
+    stats: live.length ? statsLine(sumRows(live)) : '',
+    live: [...live].sort((a, b) => Number(b === noPause[0]) - Number(a === noPause[0]) || (b.started || '').localeCompare(a.started || ''))
+      .map((r) => { const [tone, tag] = liveTag(r); return item(tone, tag, r, '', statsLine(r)); }),
     next: [
-      ...(['list', 'copy', 'client OK'] as const).flatMap((k) => group('failed', `${k === 'client OK' ? 'Review' : k[0].toUpperCase() + k.slice(1)} failed`, failedNext.filter((b) => b.s.where.startsWith(k)).map((b) => ({ r: b.r, note: b.s.where })))),
-      ...group('failed', 'Launch failed', failedNext.filter((b) => !/^(list|copy|client OK) /.test(b.s.where)).map((b) => ({ r: b.r, note: b.s.where }))),
-      ...group('ready', 'Ready', ready.map((b) => ({ r: b.r, note: 'approved, ready to build and launch' }))),
-      ...group('building', 'Being built', inWork.map((b) => ({ r: b.r, note: b.s.where }))),
-      ...(drafts.length ? [item('plain', 'Draft', null, `${drafts.length} draft${drafts.length === 1 ? '' : 's'}, not started`, drafts.map((b) => nm(b.r)).join(' · '))] : []),
+      ...group('failed', 'Half failed', halfFailed.map((b) => ({ r: b.r, note: b.s.where }))),
+      ...(['list', 'copy'] as const).flatMap((k) => group('failed', `${k[0].toUpperCase() + k.slice(1)} failed`, failedNext.filter((b) => b.s.where.startsWith(k)).map((b) => ({ r: b.r, note: b.s.where })))),
+      ...group('failed', 'Launch failed', failedNext.filter((b) => !/^(list|copy) /.test(b.s.where)).map((b) => ({ r: b.r, note: b.s.where }))),
+      ...group('ready', 'Ready', ready.map((b) => ({ r: b.r, note: `approved, ready to launch${dueNote}` }))),
+      ...group('building', 'Being built', inWork.filter((b) => !withClient.includes(b)).map((b) => ({ r: b.r, note: `${b.s.where}${dueNote}` }))),
+      ...group('plain', 'With client', withClient.map((b) => ({ r: b.r, note: `waiting on the client's OK${dueNote}` }))),
     ],
   };
-  // The targeting line only where two campaigns would read the same (Alex 2026-12-10: 3 lines per row was too much).
-  const plain = (t: string) => t; // "(Direct)" and "(Generic)" already tell two halves apart
   const seen = new Map<string, number>();
-  for (const it of [...view.live, ...view.next]) seen.set(plain(it.name), (seen.get(plain(it.name)) ?? 0) + 1);
-  for (const it of [...view.live, ...view.next]) if ((seen.get(plain(it.name)) ?? 0) < 2) delete it.sub;
+  for (const it of [...view.live, ...view.next]) seen.set(it.name, (seen.get(it.name) ?? 0) + 1);
+  for (const it of [...view.live, ...view.next]) if ((seen.get(it.name) ?? 0) < 2) delete it.sub;
+
+  // Slack text: the same, short.
+  const lines: string[] = [];
+  lines.push(`${capacity.ok ? '✅' : '❌'} ${capacity.text}${capacity.why ? `: ${capacity.why}` : ''}`);
+  if (focus) lines.push(`👉 ${focus}`);
+  if (view.stats) lines.push(`📊 ${view.stats}`);
+  if (thoughts.length) lines.push('', '_Atlas thinks_', ...thoughts.map((x) => `💡 ${x}`));
+  const section = (title: string, items: string[]) => { if (items.length) lines.push('', `_${title}_`, ...items.map((x) => `• ${x}`)); };
+  section('Sending', view.live.map((x) => `${x.tag}: ${x.name}: ${x.detail}`));
+  section('Being worked on', view.next.map((x) => `${x.tag}: ${x.name}${x.n > 1 ? ` (×${x.n})` : ''}: ${x.detail}`));
   return { client, light, lines, focus, view };
 }
+const sumRows = (rs: CampaignRow[]) => {
+  const s = (f: 'sent' | 'contacted' | 'replies' | 'interested' | 'booked') => rs.reduce((a, r) => a + (Number(r[f]) || 0), 0);
+  return { sent: s('sent'), contacted: s('contacted'), replies: s('replies'), interested: s('interested'), booked: s('booked'), bookedKnown: rs.some((r) => r.bookedKnown === false) ? false : true };
+};
 
 /**
- * "Atlas thinks" for one client (Alex 2026-12-10: "improvements or stats or what Atlas thinks, basically as a client
- * success manager"). Plain code from the live numbers, most useful first, at most 3, never the same as the to-do. Pure.
+ * "Atlas thinks" for one client: what a client success manager would say about the client as a whole (Alex
+ * 2026-12-10: no agent names, compare with the client's OWN average, not only the agency's). Up to 3. Pure.
  */
-export function clientThoughts(x: {
-  live: (CampaignRow & { bounceHalf?: string })[]; sending: CampaignRow[]; focus: string; autoPause: CampaignRow[];
-  look: CampaignRow[]; planNext: CampaignRow[]; building: number; agency?: number;
-}): string[] {
+export function clientThoughts(x: { live: (CampaignRow & { bounceHalf?: string })[]; sending: CampaignRow[]; focus: string; autoPause: CampaignRow[]; own?: number; agency?: number }): string[] {
   const out: string[] = [];
-  const per = (sent: number, int: number) => num(Math.max(1, Math.round(sent / int)));
-  const inFocus = (r: CampaignRow) => !!x.focus && x.focus.includes(nm(r));
-  // 1. Bounce that will pause itself: say why it matters, not "pause it".
-  if (x.autoPause.length) {
-    const r = x.autoPause[0];
-    out.push(`${nm(r)} is at ${pct(r.bounce)} bounce and will pause itself${x.autoPause.length > 1 ? ` (+${x.autoPause.length - 1} more)` : ''}: check that list's verification before any top-up (Scout).`);
+  const per = (sent: number, int: number) => num(Math.max(1, Math.round(sent / Math.max(1, int))));
+  const t = sumRows(x.live);
+  const judged = x.live.filter((r) => r.sent >= 500);
+  // 1. How the live campaigns compare with what this client usually gets.
+  if (!judged.length && x.live.length) out.push(`Just launched: too early to judge (under 500 sent on each campaign).`);
+  else if (judged.length && x.own) {
+    const js = judged.reduce((a, r) => a + r.sent, 0); const ji = judged.reduce((a, r) => a + r.interested, 0);
+    const mine = ji / js; const usual = `this client's usual 1 per ${num(Math.max(1, Math.round(1 / x.own)))}`;
+    if (!ji) out.push(`No interested replies yet on ${num(js)} sent, against ${usual}.`);
+    else if (mine >= x.own * 1.2) out.push(`Better than usual: 1 interested per ${per(js, ji)} sent, against ${usual}.`);
+    else if (mine <= x.own * 0.8) out.push(`Below usual: 1 interested per ${per(js, ji)} sent, against ${usual}. The offer or the list may need a change.`);
+    else out.push(`In line with usual: 1 interested per ${per(js, ji)} sent (${usual}).`);
   }
   // 2. Interested that do not turn into calls.
-  const sum = (f: 'sent' | 'interested' | 'booked' | 'replies' | 'contacted') => x.live.reduce((a, r) => a + (Number(r[f]) || 0), 0);
-  const unknown = x.live.filter((r) => r.bookedKnown === false).length;
-  const int = sum('interested'), booked = sum('booked'), sent = sum('sent');
-  if (unknown) out.push(`Meetings booked is empty in Airtable for ${unknown} live campaign${unknown === 1 ? '' : 's'}: log them so we can see what turns into calls.`);
-  else if (int >= 5 && booked === 0) out.push(`${int} interested but 0 booked: check Josh's follow-ups (Echo) and that bookings are logged.`);
-  else if (int >= 5 && booked / int < 0.1) out.push(`Only ${booked} of ${int} interested booked (${Math.round((booked / int) * 100)}%): tighten the reply-to-call follow-up (Echo).`);
-  // 3. A campaign with nothing to show after real volume (the to-do already names the first one).
-  const weak = x.sending.filter((r) => !r.interested && r.sent >= 1500 && r.bounce <= 4 && !inFocus(r));
-  if (weak.length) out.push(`${nm(weak[0])}: 0 interested in ${num(weak[0].sent)} sent${weak.length > 1 ? ` (+${weak.length - 1} more)` : ''}. Try new copy or a new offer (Scribe).`);
-  // 4. The best campaign, to copy.
-  const judged = x.live.filter((r) => r.sent >= 500 && r.interested > 0).sort((a, b) => a.sent / a.interested - b.sent / b.interested);
-  if (judged.length >= 2) {
-    const b = judged[0];
-    const avg = x.agency ? ` (agency average 1 per ${num(Math.max(1, Math.round(1 / x.agency)))})` : '';
-    out.push(`Best: ${nm(b)}, 1 interested per ${per(b.sent, b.interested)} sent${avg}. Use its audience or offer for the next campaign.`);
-  }
-  // 5. The client against the agency average.
-  if (x.agency && sent >= 2000) {
-    const mine = int / sent;
-    if (mine >= x.agency * 1.3) out.push(`Above the agency average: 1 interested per ${per(sent, int || 1)} sent vs 1 per ${num(Math.round(1 / x.agency))}.`);
-    else if (mine <= x.agency * 0.7) out.push(`Below the agency average: ${int ? `1 interested per ${per(sent, int)}` : `0 interested in ${num(sent)}`} sent vs 1 per ${num(Math.round(1 / x.agency))}. The offer may need a change (Scribe).`);
-  }
-  // 6. Nothing coming next while a campaign runs out.
-  if (x.planNext.length && !x.building && !/plan the next/.test(x.focus)) {
-    const r = x.planNext[0];
-    out.push(`Nothing is being built and ${nm(r)} is ${Math.round(r.progress * 100)}% sent: start the next list now (Scout).`);
-  }
+  if (t.bookedKnown === false) out.push(`Meetings booked are not logged for some live campaigns, so calls can't be judged yet.`);
+  else if (t.interested >= 5 && t.booked === 0) out.push(`${t.interested} interested but 0 booked: replies are not turning into calls yet.`);
+  else if (t.interested >= 5 && t.booked / t.interested < 0.1) out.push(`Only ${t.booked} of ${t.interested} interested booked (${Math.round((t.booked / t.interested) * 100)}%): the reply-to-call step is the weak spot.`);
+  // 3. The campaign to copy, or the one to change.
+  const best = judged.filter((r) => r.interested > 0).sort((a, b) => a.sent / a.interested - b.sent / b.interested);
+  const weak = x.sending.filter((r) => !r.interested && r.sent >= 1500 && r.bounce <= 4 && !x.focus.includes(nm(r)));
+  if (best.length >= 2) out.push(`Best right now: ${nm(best[0])}, 1 interested per ${per(best[0].sent, best[0].interested)} sent. Worth building the next one from its audience or offer.`);
+  else if (weak.length) out.push(`${nm(weak[0])}: 0 interested in ${num(weak[0].sent)} sent. Worth new copy or a new offer.`);
+  // 4. Bounce that will pause itself.
+  if (x.autoPause.length) out.push(`${nm(x.autoPause[0])} is at ${pct(x.autoPause[0].bounce)} bounce and will pause itself; its list needs checking before any top-up.`);
   return out.slice(0, 3);
 }
 
@@ -364,10 +353,10 @@ export function writeClientReport(blocks: ClientBlock[], now: Date, extra: strin
   return out.join('\n');
 }
 /** Blocks for every active client (Dulcy included), from the Campaigns rows. Pure. */
-export function clientBlocks(rows: CampaignRow[], activeClients: string[]): { blocks: ClientBlock[]; extra: string[] } {
+export function clientBlocks(rows: CampaignRow[], activeClients: string[], caps?: Map<string, Capacity>, nowMs = Date.now()): { blocks: ClientBlock[]; extra: string[] } {
   const rate = agencyRate(rows);
   const how = new Map(rows.filter((r) => r.group === 'live').map((r) => [r.id, campaignHow(r, rate)]));
-  const blocks = activeClients.map((c) => clientBlock(shortClient(c), rows.filter((r) => r.client === c && r.clientActive !== false), how, rate));
+  const blocks = activeClients.map((c) => clientBlock(shortClient(c), rows.filter((r) => r.client === c && r.clientActive !== false), how, rate, caps?.get(c), nowMs));
   const lost = rows.filter((r) => r.group === 'live' && (r.clientActive === false || (!!r.client && !activeClients.includes(r.client))) && !containerIds(rows).has(r.id));
   // FYI only (Alex 2026-12-10: "don't mark inactive"): no "pause it" or "mark it" advice here.
   const extra = lost.map((r) => `${nm(r)} is still sending for ${shortClient(r.client) || 'an inactive client'} (client marked inactive)`);
@@ -375,28 +364,27 @@ export function clientBlocks(rows: CampaignRow[], activeClients: string[]): { bl
 }
 
 /**
- * The clients the report covers: active ones (Dulcy included). A client whose own workspace is Inactive is left out
- * even when its "(Internal)" workspace is still Active (Alex 2026-12-10: Twenty West, lost 12/1, showed as a client).
- * Pure.
+ * The clients the report covers: every active client (Dulcy included). A client that gave notice stays in until its
+ * last day (Alex 2026-12-10: "Twenty West is not inactive … they're good until the 19th"). Pure.
  */
-export function reportClients(ws: { id: string; fields: Record<string, unknown> }[], index: Map<string, { key: string; name: string; active: boolean }>): string[] {
+export function reportClients(_ws: { id: string; fields: Record<string, unknown> }[], index: Map<string, { key: string; name: string; active: boolean }>): string[] {
   const out = new Map<string, string>();
-  for (const [id, c] of index) {
-    if (!c.active) continue;
-    const mine = ws.filter((w) => index.get(w.id)?.key === c.key);
-    const main = mine.filter((w) => !/\(internal\)\s*$/i.test(String(w.fields.Name ?? '')));
-    if (main.length && !main.some((w) => String(w.fields.Status ?? '') === 'Active')) continue;
-    void id; out.set(c.key, c.name);
-  }
+  for (const c of index.values()) if (c.active) out.set(c.key, c.name);
   return [...out.values()];
 }
 
 /** Read, write and save the report (HQ; Slack is the caller's choice). Returns the text. */
-export async function atlasClientReport(db: Db, at: Pick<AirtableClient, 'list'>, now: Date, opts: { dryRun?: boolean; jobId?: number } = {}): Promise<string> {
+export async function atlasClientReport(db: Db, at: Pick<AirtableClient, 'list'>, now: Date, opts: { dryRun?: boolean; jobId?: number; cfg?: Parameters<typeof sendingAccountsView>[2] } = {}): Promise<string> {
   const src = await readCampaignsSource(at as any, db);
   const rows = buildRows(src, now.getTime());
   const refs = reportClients(src.ws, clientIndex(src.ws));
-  const { blocks, extra } = clientBlocks(rows, refs);
+  // Sending capacity per client (the same numbers as Campaigns → Sending accounts); none when it can't be read.
+  const caps = new Map<string, Capacity>();
+  if (opts.cfg) {
+    const v = await sendingAccountsView(at as any, db, opts.cfg).catch(() => null) as { byClient?: { name: string; capacity: number; used: number; free?: number; ready?: number }[] } | null;
+    for (const l of v?.byClient ?? []) caps.set(l.name, { total: l.capacity, used: l.used, free: l.free ?? 0, ready: l.ready ?? 0 });
+  }
+  const { blocks, extra } = clientBlocks(rows, refs, caps, now.getTime());
   const text = writeClientReport(blocks, now, extra);
   const lines = text.split('\n');
   await saveReport(db, {

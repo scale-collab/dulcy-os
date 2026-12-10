@@ -124,17 +124,16 @@ export default function Today({ user }: { user: User }) {
           </Block>
           {/* Project tasks (Alex 2026-11-30: "Where did the project management tasks go?"): your Airtable PM tasks under Do now. */}
           <ProjectTasks date={new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })} skip={needs?.top.map((n) => n.title) ?? []} />
-          <Block icon="megaphone" tone="accent" title="Campaigns" sub={d.campaigns ? `${d.campaigns.live} live, grouped by how they are doing` : 'How the live campaigns are doing'}>
-            {pending.has('campaigns') ? <SectionLoading what="the campaigns" lines={3} /> : <CampaignsBlock c={d.campaigns ?? null} />}
-          </Block>
-          {/* Atlas's client report (Alex 2026-12-10): client by client, under the campaigns. */}
-          {owner && (
-            <Block icon="users" tone="accent" title="Atlas's client report" sub="Each client: what is live, full volume, how each campaign is doing, what is next">
-              {isClientReportData(d.clientReport?.data)
+          {/* Campaigns (Alex 2026-12-10, round 6): the four boxes, then every client at once (Atlas writes it; no
+              separate "Atlas's client report" block, no list repeating the boxes). */}
+          <Block icon="megaphone" tone="accent" title="Campaigns" sub={d.campaigns ? `${d.campaigns.live} live · every client: full capacity, what is being worked on` : 'How the live campaigns and each client are doing'}>
+            <div className="space-y-4">
+              {pending.has('campaigns') ? <SectionLoading what="the campaigns" lines={3} /> : <CampaignsBlock c={d.campaigns ?? null} />}
+              {owner && (isClientReportData(d.clientReport?.data)
                 ? <AtlasReport r={d.clientReport!} data={d.clientReport!.data} />
-                : <Brief brief={d.clientReport ?? null} agent="Atlas" empty="Atlas writes it every morning with Ada's brief." />}
-            </Block>
-          )}
+                : <Brief brief={d.clientReport ?? null} agent="Atlas" empty="Atlas writes it every morning with Ada's brief." />)}
+            </div>
+          </Block>
           {/* A member's brief is Atlas's, about replies only (Alex 2026-12-01). */}
           <Block icon="sparkles" tone="accent" title={owner ? "Ada's morning brief" : "Atlas's brief: replies"} sub={owner ? 'Each area, what the agents did, and what needs you' : 'Replies waiting, follow-ups due, the oldest waits, meetings booked'}>
             <Brief brief={d.brief} />
@@ -250,8 +249,6 @@ function CampaignsBlock({ c }: { c: TodayCampaigns | null }) {
   if (!c) return <Card><div className="text-sm text-muted">Campaigns could not be read just now. Refresh in a minute.</div></Card>;
   if (!c.live) return <Card><div className="text-sm text-muted">No live campaign right now.</div></Card>;
   const by = Object.fromEntries(c.groups.map((g) => [g.key, g]));
-  const look = by.look?.campaigns ?? [];
-  const well = by.well?.campaigns ?? [];
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -268,30 +265,6 @@ function CampaignsBlock({ c }: { c: TodayCampaigns | null }) {
           );
         })}
       </div>
-      {(look.length > 0 || well.length > 0) && (
-        <Card className="p-0">
-          <ul className="divide-y divide-line">
-            {[...look.slice(0, 4), ...well.slice(0, 3)].map((x) => (
-              <li key={x.id}>
-                <button onClick={() => go(`campaigns/${x.id}`)} className="flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-hover sm:px-5">
-                  <Icon name={HOW_TONE[x.how].icon} size={16} className={cx('mt-0.5 shrink-0', x.how === 'look' ? 'text-bad' : 'text-good')} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block break-words text-[15px] font-semibold text-fg sm:truncate">{x.name}<span className="font-normal text-muted"> · {x.client || 'no client'}</span></span>
-                    <span className="block text-sm leading-snug text-fg-2">{x.why}</span>
-                    {/* Phone: the group pill sits with the signals, so the name and the signals get the full width. */}
-                    <span className={cx('mt-1 flex flex-wrap gap-1.5', !x.signals.length && 'sm:hidden')}>
-                      <span className="sm:hidden"><Pill tone={x.how === 'look' ? 'bad' : 'good'}>{x.how === 'look' ? 'Needs a look' : 'Performing well'}</Pill></span>
-                      {x.signals.map((s) => <Pill key={s} tone="warn">{s}</Pill>)}
-                    </span>
-                  </span>
-                  <span className="hidden shrink-0 sm:flex"><Pill tone={x.how === 'look' ? 'bad' : 'good'}>{x.how === 'look' ? 'Needs a look' : 'Performing well'}</Pill></span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-      <p className="text-xs text-muted">Judged on two numbers: emails per interested reply and emails per meeting{c.agencyPerInterested ? ` (agency: 1 interested per ${c.agencyPerInterested.toLocaleString('en-US')} emails${c.agencyPerMeeting ? `, 1 meeting per ${c.agencyPerMeeting.toLocaleString('en-US')}` : ''})` : ''}. Bounce over 4% always needs a look; 2.5–4% shows as a signal.</p>
     </div>
   );
 }
@@ -407,8 +380,8 @@ function AtlasReport({ r, data }: { r: NonNullable<TodayData['clientReport']>; d
   return (
     <div className="space-y-4">
       {/* The block heading already says "Atlas's client report" (Alex 2026-12-10: "this is doubled"): only when and Open full here. */}
-      <div className="-mt-1 flex items-center gap-2">
-        <div className="min-w-0 flex-1 text-xs text-muted">Written {timeAgo(r.created)}{r.dryRun ? ' · dry run' : ''}</div>
+      <div className="-mb-1 flex items-center gap-2">
+        <div className="min-w-0 flex-1 text-xs text-muted">Each client, by Atlas · written {timeAgo(r.created)}{r.dryRun ? ' · dry run' : ''}</div>
         {r.id && <button type="button" onClick={() => go(`report/${r.id}`)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">Open full<Icon name="chevronRight" size={15} /></button>}
       </div>
       <ClientReportView d={data} />

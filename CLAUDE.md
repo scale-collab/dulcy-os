@@ -9,7 +9,7 @@ If Alex says something new in chat, the newest instruction wins, and you log it 
 - It helps B2B service businesses get more sales opportunities with AI omnichannel outreach.
 - **Channels:** cold email, LinkedIn, direct mail, AI caller.
 - **Right now only cold email works.** LinkedIn and direct mail need system fixes. The AI caller underperforms, and its direction is undecided (maybe replace with humans).
-- **Clients:** 4 active, plus Dulcy itself (Lead Flo Marketing went inactive 2026-11-25; Twenty West Media lost 2026-12-01). Do NOT state any larger client count.
+- **Clients:** 4 active, plus Dulcy itself (Lead Flo Marketing went inactive 2026-11-25). Twenty West Media gave notice 2026-12-01 but is an ACTIVE client until its paid period ends on 2026-12-19 (Alex 2026-12-10); treat it as active until then. Do NOT state any larger client count.
 - **Team:** Alex and **Josh** (VA, inbox manager: keeps replies moving toward booked meetings).
 - **Website:** https://dulcy.io
 

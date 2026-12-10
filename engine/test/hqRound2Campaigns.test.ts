@@ -466,10 +466,13 @@ test('sender box: a split parent (its " - Generic/Direct Emails" parts exist) do
   const rows = [{ id: 'recA', email: 'a@x.com', clientKey: 'mjj', connection: 'Connected', status: 'healthy', dailyLimit: 10 }, { id: 'recB', email: 'b@x.com', clientKey: 'mjj', connection: 'Connected', status: 'healthy', dailyLimit: 10 }] as any;
   const camps = [
     { id: 'recP', name: '[MJJ] Brands (Direct Offer)', status: 'Spintax Generated', stage: 'Build Ready', progress: 0, clientKey: 'mjj', accountIds: ['recA', 'recB'] },
-    { id: 'recG', name: '[MJJ] Brands (Direct Offer) - Generic Emails', status: 'Active', progress: 0.99, clientKey: 'mjj', accountIds: ['recA'] },
+    { id: 'recG', name: '[MJJ] Brands (Direct Offer) - Generic Emails', status: 'Active', progress: 0.9, clientKey: 'mjj', accountIds: ['recA'] },
     { id: 'recQ', name: '[MJJ] Next (Other Offer)', status: 'Spintax Generated', stage: 'Build Ready', progress: 0, clientKey: 'mjj', accountIds: ['recB'] },
   ];
   assert.deepEqual([...splitParents(camps)], ['recP']);
   const b = sendingBox(rows, camps, { clientKey: 'mjj', client: 'MJJ', activeKeys: new Set() });
-  assert.deepEqual([b.counts.releasing, b.counts.reserved], [1, 1], 'a@ is Releasing Soon (live part at 99%), b@ is Reserved Next for the real next campaign');
+  assert.deepEqual([b.counts.releasing, b.counts.reserved], [1, 1], 'a@ is Releasing Soon (live part at 90%), b@ is Reserved Next for the real next campaign');
+  // 97%+ = completed (Alex 2026-12-10: EmailBison leaves them "active" on a last follow-up that never goes out): its inbox is free.
+  const done = sendingBox(rows, camps.map((c) => (c.id === 'recG' ? { ...c, progress: 0.99 } : c)), { clientKey: 'mjj', client: 'MJJ', activeKeys: new Set() });
+  assert.deepEqual([done.counts.releasing, done.counts.available], [0, 1]);
 });

@@ -156,12 +156,12 @@ export function sendingBox(inboxes: InboxRow[], campaigns: AccountCampaign[], op
   return { client: opts.client, clientKey: opts.clientKey, total: mine.length, counts, capacity: cap, alert, accounts };
 }
 
-export interface ClientSendingLine { key: string; name: string; total: number; counts: Record<Bucket, number>; capacity: number; used: number }
+export interface ClientSendingLine { key: string; name: string; total: number; counts: Record<Bucket, number>; capacity: number; used: number; free?: number; ready?: number }
 /** One line per active client (the all-clients view), clients with nothing sending first. Pure. */
 export function sendingByClient(inboxes: InboxRow[], campaigns: AccountCampaign[], clients: { key: string; name: string }[], warmupStart?: Map<string, string>, now?: number): ClientSendingLine[] {
   return clients.map((c) => {
     const b = sendingBox(inboxes, campaigns, { clientKey: c.key, client: c.name, activeKeys: new Set(), warmupStart, now });
-    return { key: c.key, name: c.name, total: b.total, counts: b.counts, capacity: b.capacity.total, used: b.capacity.used };
+    return { key: c.key, name: c.name, total: b.total, counts: b.counts, capacity: b.capacity.total, used: b.capacity.used, free: b.capacity.free, ready: b.capacity.ready };
   }).filter((x) => x.total > 0).sort((a, b) => Number(a.counts.sending + a.counts.releasing > 0) - Number(b.counts.sending + b.counts.releasing > 0) || a.name.localeCompare(b.name));
 }
 
