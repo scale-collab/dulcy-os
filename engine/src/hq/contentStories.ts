@@ -23,6 +23,8 @@ export const SQ = {
   name: 'fldOeDY58FKp0zUWC', parent: 'fldr0vb0zRN48ZnTL', date: 'flddb77cwRu3smrh7', channel: 'fld3rYpkKvfF9ygzN', mode: 'fldppXKULqgcu2Ogf',
   framework: 'fldTyns5XOze4Nd0m', frames: 'fldCvpJpJ4tqbmuYv', status: 'fldOxWGwPocopZSRq', brief: 'fldKqH5zYqbfsop7q', generate: 'fldgDubOXsbSfFyd4',
   approve: 'fldl9wYDrsLe8GlC9', notes: 'fld7hCtXj44m3NjGP', error: 'fld1VxtiLJnsTB1rU', frameLinks: 'fldSn28Wi98a7grz1',
+  /** CTA Asset URL (2026-12-10): the Google Doc the story's CTA sends. */
+  asset: 'fldnF5nzV8aoo1Ptv',
 } as const;
 /** Content Story Frames field IDs. */
 export const FR = {
@@ -64,15 +66,15 @@ export function storyDates(publishYmd: string, perWeek: number, videosPerWeek: n
 }
 
 export interface StoryFrame { id: string; number: number; role: string; copy: string; photo: string; interactive: string; cta: string; at: string; status: string }
-export interface StorySeq { id: string; name: string; date: string; status: string; framework: string; approved: boolean; notes: string; error: string; frames: StoryFrame[] }
+export interface StorySeq { id: string; name: string; date: string; status: string; framework: string; approved: boolean; notes: string; error: string; asset: string; frames: StoryFrame[] }
 
-const SEQ_READ = [SQ.name, SQ.parent, SQ.date, SQ.status, SQ.framework, SQ.approve, SQ.notes, SQ.error, SQ.frameLinks];
+const SEQ_READ = [SQ.name, SQ.parent, SQ.date, SQ.status, SQ.framework, SQ.approve, SQ.notes, SQ.error, SQ.frameLinks, SQ.asset];
 const FRAME_READ = [FR.sequence, FR.number, FR.role, FR.copy, FR.photo, FR.interactive, FR.cta, FR.at, FR.status];
 export function seqOf(r: AirtableRecord, frames: AirtableRecord[]): StorySeq {
   const f = r.fields;
   return {
     id: r.id, name: s(f[SQ.name]), date: s(f[SQ.date]).slice(0, 10), status: s(f[SQ.status]) || 'Draft', framework: s(f[SQ.framework]),
-    approved: f[SQ.approve] === true, notes: s(f[SQ.notes]), error: s(f[SQ.error]),
+    approved: f[SQ.approve] === true, notes: s(f[SQ.notes]), error: s(f[SQ.error]), asset: /^https:\/\//.test(s(f[SQ.asset])) ? s(f[SQ.asset]) : '',
     frames: frames.filter((x) => ids(x.fields[FR.sequence]).includes(r.id)).map((x) => ({
       id: x.id, number: Number(s(x.fields[FR.number])) || 0, role: s(x.fields[FR.role]), copy: s(x.fields[FR.copy]),
       photo: /^https:\/\//.test(s(x.fields[FR.photo])) ? s(x.fields[FR.photo]) : '', interactive: s(x.fields[FR.interactive]), cta: s(x.fields[FR.cta]),

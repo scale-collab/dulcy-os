@@ -9,7 +9,7 @@ import { Button, Card, ErrorBox, ExtLink, Pill } from '../../ui';
 import { copyText, day, Head } from './shared';
 
 interface Frame { id: string; number: number; role: string; copy: string; photo: string; interactive: string; cta: string; at: string; status: string }
-interface Seq { id: string; name: string; date: string; status: string; framework: string; approved: boolean; notes: string; error: string; frames: Frame[] }
+interface Seq { id: string; name: string; date: string; status: string; framework: string; approved: boolean; notes: string; error: string; asset?: string; frames: Frame[] }
 
 // The weekday matters here (which day to post it), so "Monday 12/7" (RULES 2026-11-28: dates as 12/7).
 const dayName = (ymd: string) => (/^\d{4}-\d{2}-\d{2}$/.test(ymd) ? `${new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })} ${day(ymd)}` : 'No date');
@@ -72,6 +72,7 @@ function SeqCard({ s, reload }: { s: Seq; reload: () => Promise<void> }) {
         <Pill tone={tone(s.status)}>{label(s.status)}</Pill>
       </div>
       {s.error && <p className="mt-2 text-sm text-bad">{s.error}</p>}
+      {s.asset && <p className="mt-2 text-sm">Guide for replies (send it to anyone who replies GUIDE): <a className="underline" href={s.asset} target="_blank" rel="noreferrer">open the Google Doc</a></p>}
       {s.frames.length > 0 && (
         <ol className="mt-3 space-y-2">
           {s.frames.map((f) => (
