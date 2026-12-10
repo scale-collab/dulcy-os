@@ -32,14 +32,15 @@ function png(w: number, h: number): Buffer {
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
 // ---------- pure ----------
-test('thumbnail rotation (Alex 2026-12-08): neighbours differ on background, face and layout; no repeat for 60', () => {
+test('thumbnail rotation (Alex 2026-12-08): neighbours differ on background, face and layout; no repeat for 140 (Raw 7 formats, 2026-12-10)', () => {
   const seen = new Set<string>();
-  for (let n = 0; n < 60; n++) {
+  for (let n = 0; n < 140; n++) {
     const a = pickLook(n), b = pickLook(n + 1);
     assert.notEqual(a.background, b.background); assert.notEqual(a.face, b.face); assert.notEqual(a.layout, b.layout);
     seen.add(JSON.stringify(a));
   }
-  assert.equal(seen.size, 60);
+  assert.equal(seen.size, 140);
+  assert.equal(new Set(Array.from({ length: 7 }, (_, n) => pickLook(n).layout)).size, 7, '7 different formats');
   assert.deepEqual(pickLook(-3), pickLook(0));
   const vids = [{ id: 'recC', createdTime: '2026-12-06T23:28:07Z' }, { id: 'recA', createdTime: '2026-11-01T00:00:00Z' }, { id: 'recB', createdTime: '2026-12-06T23:28:07Z' }];
   assert.deepEqual(['recA', 'recB', 'recC'].map((x) => lookIndex(vids, x)), [0, 1, 2], 'same-minute videos still get different looks');
@@ -247,7 +248,7 @@ test('content.thumbnail: the portrait and PORTFOLIO.jpg go to OpenAI, the PNG go
     assert.match(content[0].text, /Thumbnail text: choose 2-4 words that sum up the title as a complete phrase/);
     assert.match(content[0].text, /never cover any letter of the text/);
     assert.match(content[0].text, /REQUIRED LOOK .*background: a dark background with one strong accent light/, 'no thumbnails made yet → look #0');
-    assert.match(content[0].text, /one real, physical object/);
+    assert.match(content[0].text, /When the FORMAT uses an object, show one real, physical object/);
     assert.match(content[1].text, /^IDENTITY REFERENCE/);
     assert.match(content[3].text, /^STYLE REFERENCE 1/);
     assert.ok(String(content[2].image_url).startsWith('data:image/jpeg;base64,'));
