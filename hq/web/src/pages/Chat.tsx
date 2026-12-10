@@ -161,7 +161,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   // This chat is on screen: its answers are not pushed to the phone while you look at it (presence.ts).
   useChatPresence(view ? { agent: view.agent, conversationId: view.threadId } : null);
 
-  const { here: pending, elsewhere } = pendingFor(view, pendings);
+  const { here: pending } = pendingFor(view, pendings);
   const typing = view ? typingIn(view, pending) : null;
   // Phone (Alex 2026-12-01): a chat opens at the newest message (the bottom), like iMessage, and stays there as messages,
   // cards and images arrive, unless you scrolled up to read; then "↓ New messages" brings you back (chatScroll.ts).
@@ -402,12 +402,6 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
               </div>
             </div>
           )}
-          {elsewhere.map((p) => (
-            <div key={`${p.agent}/${p.threadId ?? 'new'}/${p.text.slice(0, 20)}`} className="flex items-center gap-2 rounded-xl border border-line bg-sunken px-3 py-2 text-xs text-muted anim-fade">
-              <Avatar name={p.agent} size="xs" />{p.agent} is answering in another chat. You can keep talking here.
-              <button onClick={() => go(p.threadId ? `chat/${p.agent}/${p.threadId}` : `chat/${p.agent}/new`)} className="ml-auto font-semibold text-accent-ink">Open</button>
-            </div>
-          ))}
           {error && <ErrorBox error={error} />}
         </div>
         {stick.unseen && (readOnly || !view) && <NewMessagesButton onClick={() => stick.toBottom(true)} className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 md:bottom-8" />}
