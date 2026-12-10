@@ -16,6 +16,7 @@ import { startCardRevisions } from './hq/cardRevise.js';
 import { createAirtableClient } from './providers/airtable.js';
 import { setUsageSink } from './providers/claude.js';
 import { startMirror } from './airtable/mirror.js';
+import { startMirrorFiles } from './airtable/mirrorFiles.js';
 import { aiUsageSink } from './hq/aiSpend.js';
 
 const cfg = loadConfig();
@@ -62,6 +63,8 @@ startCardRevisions(db, cfg, stop.signal);
 // never copied (airtable/mirror.ts). AIRTABLE_MIRROR=off stops it. Nothing reads the copy yet.
 if (cfg.airtableMirrorOn && cfg.airtableApiKey) {
   startMirror({ db, at: createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }), gapMs: cfg.airtableMirrorGapMs, pagesPerRun: cfg.airtableMirrorPagesPerRun }, stop.signal);
+  // Its attachments onto the server (2026-12-10): from Airtable's file links, bounded, never under 1.5 GB disk free.
+  if (cfg.airtableMirrorFilesOn) startMirrorFiles({ db, dir: cfg.airtableMirrorFilesDir }, stop.signal);
 }
 // Copy-change cards drawn like the copy card (Alex 2026-12-08): open ones made earlier are redrawn once at start.
 if (cfg.airtableApiKey) {

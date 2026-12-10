@@ -278,3 +278,11 @@ test('a NUL character in a text does not block the table', { skip }, async () =>
   assert.deepEqual(r.errors, []);
   assert.equal((await stored('tblNul0000000001'))[0].fields.fldT, 'ab');
 });
+
+test('Onboarding\'s yes/no "Do you have app based 2FA enabled?" is copied; the 2FA secret key never is (Alex 2026-12-10)', async () => {
+  const { isSecretField } = await import('../src/airtable/mirror.js');
+  assert.equal(isSecretField({ id: 'fldQ', name: 'Do you have app based 2FA enabled?' }), false);
+  assert.equal(isSecretField({ id: 'fldK', name: '2FA secret key' }), true);
+  assert.equal(isSecretField({ id: 'fldP', name: 'LinkedIn Password' }), true);
+  assert.equal(isSecretField({ id: BISON_KEY_FIELD, name: 'Do you have app based 2FA enabled?' }), true, 'the key field by ID, whatever its name');
+});

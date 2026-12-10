@@ -46,8 +46,14 @@ export const SECRET_FIELD = /pass\s*word|passwd|passcode|api[\s_-]*key|\bapi\b|s
 /** Whole tables never copied. */
 export const SECRET_TABLE = /^\s*api(s|\s*keys?)?\s*$|credential|password/i;
 
+/** Names that match SECRET_FIELD but hold no secret, copied on Alex's word. Onboarding's yes/no "Do you have app based
+ *  2FA enabled?" (Alex 2026-12-10: "that question can be okay because its just a yes or no"). */
+export const NOT_SECRET_FIELD = /^\s*do you have app based 2fa enabled\??\s*$/i;
+
 export function isSecretField(f: { id: string; name: string }): boolean {
-  return f.id === BISON_KEY_FIELD || SECRET_FIELD.test(f.name);
+  if (f.id === BISON_KEY_FIELD) return true;
+  if (NOT_SECRET_FIELD.test(f.name)) return false;
+  return SECRET_FIELD.test(f.name);
 }
 
 /** How often a table is read in full, by its size. */
