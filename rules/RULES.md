@@ -1104,3 +1104,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** When Alex asks any agent to estimate, forecast or ballpark, the answer is a number or a range worked out from the data the agent has, plus one line on how it was worked out and what would make it exact. "I can't give a figure" only when there is no data at all. This does not weaken "check before you claim": an estimate is labelled as one.
 - **Rule:** AI usage token counts (input_tokens, output_tokens, cache tokens) are numbers, not secrets: agents can read them in the engine database. Real secrets (access/refresh tokens, keys, passwords) stay hidden.
 - **Why:** Alex asked Ledger for the estimated monthly Claude API spend. Ledger refused to give a figure because the token counts were hidden by the secret filter, even though it had call counts by model. Alex: "I asked for an estimate, it can't give me an estimate?"
+
+### 2026-12-10: No Decisions card when Sienna's clips are done (Alex)
+- **Rule:** Sienna does not post a "clips ready" Decisions card. The autopilot approves and posts the clips, so Alex has nothing to decide. Her summary goes in her task report. She posts a Decisions card only when Alex must decide (e.g. no clip of a video is good enough), one per video, updated in place.
+- **Why:** 29 "Sienna: N clips ready" cards piled up in Alex's Decisions (several per video, from each re-check). Alex: "those aren't supposed to be there right?" Ada closed the 29 (marked Done) with his OK.
