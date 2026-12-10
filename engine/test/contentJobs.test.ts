@@ -317,3 +317,10 @@ test('clean copy for clips: found by name, never the finished video', async () =
   assert.equal(pickClean([f('a', 'Pay.mp4'), f('b', 'Pay - clean for clips.mp4')], 'a')?.id, 'b');
   assert.equal(pickClean([f('a', 'Pay.mp4')], 'a'), null);
 });
+
+test('unchecked clip: Needs Review with no Sienna QA note', async () => {
+  const { uncheckedClip } = await import('../src/hq/contentJobs.js');
+  assert.equal(uncheckedClip({ status: 'Needs Review', notes: '' }), true);
+  assert.equal(uncheckedClip({ status: 'Needs Review', notes: 'Sienna QA: passed 17/17' }), false);
+  assert.equal(uncheckedClip({ status: 'Rejected', notes: '' }), false);
+});

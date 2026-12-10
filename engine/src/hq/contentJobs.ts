@@ -316,7 +316,7 @@ export const contentOpusRefreshStage: Stage = (ctx) => {
     if (st) fields[CF.stage] = st;
     await at.update(CONTENT, r.id, fields);
     // Sienna reviews and edits every new batch, clips-only videos included (Alex 2026-12-07). Never blocks the import.
-    await import('./contentEditor.js').then((m) => m.startClipReview(ctx.db, ctx.cfg, { id: r.id, title: r.ytTitle || r.title, count: rows.length, clipsOnly: !r.finalId })).catch(() => null);
+    await import('./contentEditor.js').then((m) => m.startClipReview(ctx.db, ctx.cfg, { id: r.id, title: r.ytTitle || r.title, count: rows.length, clipsOnly: !r.finalId, batch: r.shortProjectId })).catch(() => null);
     return { message: String(fields[XF.message]), imported: rows.length };
   });
 };
@@ -346,6 +346,27 @@ export async function contentClipsTick(db: Db, cfg: Config): Promise<number> {
   const rows = await at.list(CONTENT, `AND({OpusClip Short Job State}='Processing',{OpusClip Short Project ID}!='',{Automation Error}='',{Content Clips}='')`, [XF.shortProjectId], 20).catch(() => []);
   let n = 0;
   for (const row of rows) if ((await startContentJob(db, 'content.opus_refresh', row.id, { auto: true }, 'automatic clip check')) === 'queued') n++;
+  // Clips that came in but Sienna never checked (Alex 2026-12-10: no babysitting): start her once per clip batch.
+  await clipsWaitingForSienna(db, cfg, at).catch(() => 0);
+  return n;
+}
+/** Unchecked = Needs Review with no "Sienna QA:" note. Pure. */
+export const uncheckedClip = (c: { status: string; notes: string }) => c.status === 'Needs Review' && !/^Sienna QA:/i.test(c.notes.trim());
+/** Each recent video whose clips are in but has unchecked clips (or a held one): Sienna's review starts once for that batch. */
+export async function clipsWaitingForSienna(db: Db, cfg: Config, at: ReturnType<typeof createAirtableClient>): Promise<number> {
+  const vids = await at.list(CONTENT, `AND({OpusClip Short Job State}='Clips Ready',{OpusClip Short Project ID}!='',{Content Clips}!='',IS_AFTER(LAST_MODIFIED_TIME(),DATEADD(NOW(),-3,'days')))`, [CF.title, CF.ytTitle, XF.shortProjectId, XF.clips, XF.finalAssetId], 30);
+  let n = 0;
+  for (const v of vids) {
+    const ids = (Array.isArray(v.fields[XF.clips]) ? v.fields[XF.clips] as unknown[] : []).map((x: any) => String(x?.id ?? x)).filter((x) => /^rec/.test(x)).slice(0, 100);
+    if (!ids.length) continue;
+    const clips = await at.list(CLIPS, `OR(${ids.map((x) => `RECORD_ID()='${x}'`).join(',')})`, [KL.status, KL.notes], 100);
+    const st = (c: AirtableRecord) => { const s = c.fields[KL.status] as any; return String(s?.name ?? s ?? ''); };
+    const waiting = clips.filter((c) => uncheckedClip({ status: st(c), notes: String(c.fields[KL.notes] ?? '') }) || (st(c) === 'Needs Review' && /^Sienna QA:\s*(on )?hold/i.test(String(c.fields[KL.notes] ?? ''))));
+    if (!waiting.length) continue;
+    const title = String(v.fields[CF.ytTitle] || v.fields[CF.title] || '');
+    const id = await import('./contentEditor.js').then((m) => m.startClipReview(db, cfg, { id: v.id, title, count: waiting.length, clipsOnly: !v.fields[XF.finalAssetId], batch: String(v.fields[XF.shortProjectId] ?? '') })).catch(() => null);
+    if (id) n++;
+  }
   return n;
 }
 export type { Frameio };

@@ -69,11 +69,12 @@ export const clipReviewKey = (videoId: string) => `clips:${videoId}`;
 export const CLIP_REVIEW_DETAIL = [
   'New short clips came in from OpusClip for this video (agents/sienna-editor.md steps 1-6).',
   'Review every clip (all OpusClip made, usually 10-20) with the 17-point checklist (real frames, captions, opening, end card). Value test first (Alex 2026-12-10): keep only clips that give the viewer one useful thing on their own (a lesson, a step to take, or a real example with a result); a clip of Alex just talking with no point is rejected however clean. Pick the best 4-6 by that test, then hook; OpusClip\'s score is only a hint. How many (Alex 2026-12-10): aim for 4-6 per video, fewer when the video is short or thin: about one clip per 1.5-2 minutes of video (a 5-minute video gives 2-3), Raw usually a bit fewer than Main. Never pad the count with a weak clip. Fix them in OpusClip so they are ready to post: check the last frame for a QR end card (new clips have none; on an older clip drop the last section only when it is the QR, never Alex talking), remove an OpusClip headline not in his words, keep exactly one caption layer (Raw clips are made from the clean copy, so OpusClip captions stay on; only an older Raw clip made from the captioned video needs them off, and if its burned-in captions are cut off at the sides reject it), fix titles and hashtags. Reject only what no edit can fix. Pass the 4-6, mark other good ones spare, and post one Decisions row. The engine then approves, schedules and writes the other posts.',
+  'Clips already on hold from an earlier check: check them again under the current rules (since 2026-12-10 a split during a screen share is fine in either order) and pass or reject each one; leave none on hold unless it truly needs Alex.',
   'After you fix clips in OpusClip, sync with {"action":"sync_frameio"} on your HQ task update link only if a Frame.io file changed; never write the Content Automation Action field (that goes to n8n).',
   'Clips-only videos (Alex 2026-12-07: "Clip this video") have no full edit or thumbnail: the clips are the whole deliverable, so review and edit them the same way. YouTube Shorts and Instagram are posted from OpusClip after Alex approves. Never post, schedule or publish.',
 ].join('\n');
 /** New clips were imported: put the review on Sienna's list and start her (Alex 2026-12-07: she reviews and edits the clips). */
-export async function startClipReview(db: Db, cfg: FireCfg, v: { id: string; title: string; count: number; clipsOnly: boolean }): Promise<number | null> {
+export async function startClipReview(db: Db, cfg: FireCfg, v: { id: string; title: string; count: number; clipsOnly: boolean; batch?: string }): Promise<number | null> {
   const key = clipReviewKey(v.id);
   const r = await upsertAgentTask(db, {
     agent: 'Sienna', key, title: `Check and edit the new clips: ${v.title}`.slice(0, 200), details: CLIP_REVIEW_DETAIL, priority: 'high', link: `content/items/${v.id}`,
@@ -81,7 +82,9 @@ export async function startClipReview(db: Db, cfg: FireCfg, v: { id: string; tit
   });
   if ('error' in r) return null;
   fireAgentSoon(db, cfg, 'Sienna', `New clips to check: ${v.title} (${v.count}, HQ task #${r.id})`,
-    `${CLIP_REVIEW_DETAIL}\nHQ link: content/items/${v.id}\nDo this now and say in your report what you did and what is left (HQ task #${r.id}).`, `clips:${v.id}`);
+    `${CLIP_REVIEW_DETAIL}\nHQ link: content/items/${v.id}\nDo this now and say in your report what you did and what is left (HQ task #${r.id}).`,
+    // One start per clip batch (2026-12-10: the key was per video, so a re-clip's start was silently skipped).
+    `clips:${v.id}${v.batch ? `:${v.batch}` : ''}`);
   return r.id;
 }
 
@@ -98,7 +101,7 @@ export async function askCleanCopy(db: Db, cfg: FireCfg, v: { id: string; title:
   });
   if ('error' in r) return null;
   fireAgentSoon(db, cfg, 'Sienna', `Clean copy needed: ${v.title} (HQ task #${r.id})`,
-    `${CLEAN_COPY_DETAIL}\nHQ link: content/items/${v.id}\nDo this now and say in your report what you did (HQ task #${r.id}).`, `clean:${v.id}`);
+    `${CLEAN_COPY_DETAIL}\nHQ link: content/items/${v.id}\nDo this now and say in your report what you did (HQ task #${r.id}).`, `clean:${v.id}:${new Date().toISOString().slice(0, 10)}`);
   return r.id;
 }
 
