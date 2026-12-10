@@ -348,7 +348,7 @@ export async function findClient(at: Pick<HqAirtable, 'list'>, client: unknown):
   const base = (n: string) => n.replace(/\s*\((internal)\)\s*$/i, '').trim().toLowerCase();
   const pool = exact.length ? all.filter((r) => exact.some((e) => base(e.name) === base(r.name))) : all;
   const names = [...new Set(pool.map((r) => base(r.name)))];
-  if (names.length > 1) throw new Error(`"${want}" matches several clients: ${pool.map((r) => `${r.name} (workspace ${r.wsId})`).join(', ')}. Say which one.`);
+  if (names.length > 1) throw new Error(`"${want}" matches several clients:\n${pool.map((r) => `- ${r.name} (workspace ${r.wsId})`).join('\n')}\nSay which one.`);
   const pick = [...pool].sort((a, b) => Number(b.status === 'Active') - Number(a.status === 'Active') || a.name.length - b.name.length)[0];
   const wsIds = [...new Set([pick.wsId, ...pool.map((r) => r.wsId)])];
   return { wsRec: pick.wsRec, wsId: pick.wsId, wsIds, name: pick.name.replace(/\s*\((internal)\)\s*$/i, '') };
