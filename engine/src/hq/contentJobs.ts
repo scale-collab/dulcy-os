@@ -362,7 +362,11 @@ export async function clipsWaitingForSienna(db: Db, cfg: Config, at: ReturnType<
     const clips = await at.list(CLIPS, `OR(${ids.map((x) => `RECORD_ID()='${x}'`).join(',')})`, [KL.status, KL.notes], 100);
     const st = (c: AirtableRecord) => { const s = c.fields[KL.status] as any; return String(s?.name ?? s ?? ''); };
     const waiting = clips.filter((c) => uncheckedClip({ status: st(c), notes: String(c.fields[KL.notes] ?? '') }) || (st(c) === 'Needs Review' && /^Sienna QA:\s*(on )?hold/i.test(String(c.fields[KL.notes] ?? ''))));
-    if (!waiting.length) continue;
+    if (!waiting.length) {
+      // Every clip is checked: Sienna's clip task is finished (2026-12-10: done tasks stayed open on her list).
+      await import('./agentTasks.js').then((m) => m.closeAgentTask(db, `clips:${v.id}`, 'Done: every clip is checked')).catch(() => false);
+      continue;
+    }
     const title = String(v.fields[CF.ytTitle] || v.fields[CF.title] || '');
     const id = await import('./contentEditor.js').then((m) => m.startClipReview(db, cfg, { id: v.id, title, count: waiting.length, clipsOnly: !v.fields[XF.finalAssetId], batch: String(v.fields[XF.shortProjectId] ?? '') })).catch(() => null);
     if (id) n++;

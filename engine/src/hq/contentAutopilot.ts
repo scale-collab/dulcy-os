@@ -278,12 +278,16 @@ export const MAX_APPROVE_TRIES = 3;
  * short clips the autopilot started (no backfill), and only while the edit and the thumbnail are still approved.
  */
 export async function autopilotClipsAndPosts(d: PostsDeps, id: string): Promise<string> {
-  if (!await ranOnce(d.db, id, 'auto_shortClips')) return 'not started by the autopilot';
   const raw = await d.at.get(CONTENT, id, READ);
   if (!raw) return 'not found';
   const r = recOf(raw);
-  if (!(await videoApproved(d.db, id, r.finalId)) || !/approved|complete/i.test(r.thumbStatus)) return 'waiting for both approvals';
   const today = nyToday(d.now);
+  // Clips started by hand (a re-clip) count too when the video is not out yet (2026-12-10: 11 re-clipped videos with
+  // 46 clips Sienna passed sat still because only autopilot-started clips moved). Past videos stay out (no backfill).
+  if (!autopilotOwnsClips(await ranOnce(d.db, id, 'auto_shortClips'), r.publishDate, today)) return 'not started by the autopilot';
+  if (!(await videoApproved(d.db, id, r.finalId)) || !/approved|complete/i.test(r.thumbStatus)) return 'waiting for both approvals';
+  // The edit is approved: Sienna's edit task is finished (2026-12-10: done tasks stayed open on her list).
+  await import('./agentTasks.js').then((m) => m.closeAgentTask(d.db, `edit:${id}`, 'Done: Alex approved the video')).catch(() => false);
   // 1. The clips.
   if (!r.distributionIds.length && !await ranOnce(d.db, id, 'auto_posts')) {
     if (!/clips ready/i.test(r.shortState) || !r.clipIds.length) return 'waiting for the clips';
@@ -399,6 +403,11 @@ export async function autopilotClipsAndPosts(d: PostsDeps, id: string): Promise<
   return 'done';
 }
 
+/** The autopilot moves a video's clips when it started them, or (a re-clip by hand) when the video's publish date is today or later. Pure. */
+export function autopilotOwnsClips(startedByAutopilot: boolean, publishDate: string, today: string): boolean {
+  return startedByAutopilot || (/^\d{4}-\d{2}-\d{2}$/.test(publishDate) && publishDate >= today);
+}
+
 // ---------- the 15-minute tick ----------
 /**
  * Every 15 minutes (scheduler.ts): (a) videos with a Frame.io Raw folder, no finished video and a publish date from
@@ -419,9 +428,9 @@ export async function autopilotTick(db: Db, cfg: Config, now = Date.now()): Prom
     if (await contentJobActive(db, r.id)) continue;
     if ((await startContentJob(db, 'content.frame_sync', r.id, {}, AUTOPILOT)) === 'queued') out.synced++;
   }
-  const ready = await at.list(CONTENT, `AND({OpusClip Short Job State}='Clips Ready',{Content Clips}!='')`, [XF.shortJobState], 20).catch(() => []);
+  const ready = await at.list(CONTENT, `AND({OpusClip Short Job State}='Clips Ready',{Content Clips}!='')`, [XF.shortJobState, XF.publishDate], 100).catch(() => []);
   for (const row of ready) {
-    if (!await ranOnce(db, row.id, 'auto_shortClips')) continue;
+    if (!autopilotOwnsClips(await ranOnce(db, row.id, 'auto_shortClips'), String(row.fields[XF.publishDate] ?? '').slice(0, 10), today)) continue;
     out.videos++;
     await autopilotClipsAndPosts({ at, db, cfg, now }, row.id).catch(() => '');
   }

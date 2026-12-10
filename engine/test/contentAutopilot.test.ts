@@ -253,8 +253,8 @@ test('planPostTimes: the Content Center times, never before the publish date, on
   const late = planPostTimes([draft('ig', 'Instagram', 'Reel')], { publishDate: '2026-12-01', today: TODAY, clipsPerWeek: 3, channel: 'Alex Woung', taken: new Map() });
   assert.equal((late[0] as { ymd: string }).ymd, '2026-12-10');
 });
-test('autopilotClipsAndPosts: never for a video whose clips the autopilot did not start', async () => {
-  const at = { get: async () => { throw new Error('read'); }, update: async () => { throw new Error('write'); }, list: async () => { throw new Error('list'); } };
+test('autopilotClipsAndPosts: never for a past video whose clips the autopilot did not start', async () => {
+  const at = { get: async () => ({ id: ID, fields: { ...edited, [XF.publishDate]: '2026-12-01' } }), update: async () => { throw new Error('write'); }, list: async () => { throw new Error('list'); } };
   assert.equal(await autopilotClipsAndPosts({ at: at as any, db: fakeDb().db, cfg: {} as Config, now: NOW }, ID), 'not started by the autopilot');
 });
 test('autopilotClipsAndPosts: waits while Sienna has not checked every clip', async () => {
