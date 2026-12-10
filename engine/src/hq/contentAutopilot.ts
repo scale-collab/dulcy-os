@@ -264,6 +264,12 @@ const clipOf = (r: AirtableRecord): AutoClip & { parents: string[] } => {
   const n = Number(s(r.fields[KL.score]));
   return { id: r.id, name: s(r.fields[KL.name]) || 'Untitled clip', status: s(r.fields[KL.status]), notes: s(r.fields[KL.notes]), score: s(r.fields[KL.score]) !== '' && Number.isFinite(n) ? n : null, parents: ids(r.fields[KL.parent]) };
 };
+/** Approve tries for this clip batch (OpusClip project); tries logged before batches were recorded count only when there is no batch. */
+async function batchTries(db: Db, id: string, batch: string): Promise<number> {
+  if (!batch) return count(db, id, 'auto_clipApproveTry');
+  const q = await db.query(`SELECT count(*)::int AS n FROM hq_content_log WHERE record_id = $1 AND action = 'auto_clipApproveTry' AND changes::text LIKE $2`, [id, `%"batch"%"${batch.replace(/[%_"\\]/g, '')}"%`]);
+  return Number(q.rows?.[0]?.n ?? 0);
+}
 async function heldClips(db: Db, id: string): Promise<Set<string>> {
   const q = await db.query(`SELECT changes FROM hq_content_log WHERE record_id = $1 AND action = 'auto_clipHeld'`, [id]);
   const out = new Set<string>();
@@ -296,9 +302,11 @@ export async function autopilotClipsAndPosts(d: PostsDeps, id: string): Promise<
     const v = clipVerdicts(rows, min, await heldClips(d.db, id));
     if (v.wait.length) return `waiting for Sienna's check of ${v.wait.length} clip${v.wait.length === 1 ? '' : 's'}`;
     if (v.approve.length) {
-      const tries = await count(d.db, id, 'auto_clipApproveTry');
+      // Tries are counted per clip batch (2026-12-10: a re-clip found the video's 3 tries used up on the old clips, so its
+      // 46 passed clips were never approved).
+      const tries = await batchTries(d.db, id, r.shortProjectId);
       if (tries < MAX_APPROVE_TRIES) {
-        await log(d.db, 'auto_clipApproveTry', id, r.title, [{ field: 'try', from: tries, to: tries + 1 }]);
+        await log(d.db, 'auto_clipApproveTry', id, r.title, [{ field: 'try', from: tries, to: tries + 1 }, { field: 'batch', from: '', to: r.shortProjectId }]);
         if (!d.cfg.opusclipApiKey) return 'OPUSCLIP_API_KEY is not set: the clips cannot be checked';
         const { reviewClipEngine } = await import('./contentPosts.js');
         const rd = { at: d.at, cfg: d.cfg, by: AUTOPILOT, fetchImpl: d.fetchImpl };
