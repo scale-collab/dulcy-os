@@ -181,7 +181,15 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
     .map((r) => ({ r: { ...r, name: baseName(r.name) }, s: byBase.get(baseName(r.name))!.r.id === r.id ? byBase.get(baseName(r.name))!.s : buildState(r.steps) }));
   const ready = building.filter((b) => b.s.kind === 'ready');
   const failed = building.filter((b) => b.s.kind === 'failed');
-  const inWork = building.filter((b) => b.s.kind === 'building');
+  // A live campaign whose other half failed is one campaign (Alex 2026-12-10: "we're launching 2 Human campaigns, why
+  // are there 8"): it shows once, under Live, with the failed half's reason, not again under Next up.
+  const halfFailed = new Map(failed.filter((b) => liveBases.has(baseName(b.r.name))).map((b) => [baseName(b.r.name), b.s.where]));
+  const failedNext = failed.filter((b) => !halfFailed.has(baseName(b.r.name)));
+  const inWork0 = building.filter((b) => b.s.kind === 'building');
+  // Drafts nobody has started (no list yet) are one line, not a row each.
+  const isDraft = (b: (typeof building)[number]) => /^draft$/i.test(b.r.status) && /^list: not started/.test(b.s.where);
+  const drafts = inWork0.filter(isDraft);
+  const inWork = inWork0.filter((b) => !isDraft(b));
   const h = (r: CampaignRow) => how.get(r.id);
 
   const spare = sending.filter((r) => r.launchBy.now);
@@ -205,7 +213,7 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
   const fin = (r: CampaignRow & { bounceHalf?: string }) => { const t = [r.bounceHalf ? `${r.bounceHalf} half` : '', r.progress >= FINISHING ? 'finishing' : ''].filter(Boolean).join(', '); return t ? ` (${t})` : ''; };
   const look = sending.filter((r) => h(r)?.how === 'look' && r.bounce <= 4);
   const well = sending.filter((r) => h(r)?.how === 'well' && r.bounce <= 4);
-  const pace = sending.filter((r) => h(r)?.how === 'pace' && r.bounce <= 4);
+  const pace = sending.filter((r) => (h(r)?.how === 'pace' || !h(r)) && r.bounce <= 4); // no verdict = shown as on pace, never dropped
   const early = sending.filter((r) => h(r)?.how === 'time' && r.bounce <= 4);
   const planNext = sending.filter((r) => r.progress >= 0.6 && !r.planned);
   const rate = (r: CampaignRow) => (r.interested ? `1 interested per ${num(Math.round(r.sent / r.interested))} sent` : `0 interested in ${num(r.sent)} sent`);
@@ -238,15 +246,20 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
     ...pace.map((r) => `➖ ${nm(r)}: ${rate(r)}`),
     ...(early.length > 3 ? [`⏳ ${early.length} too early to judge (under 500 sent each)`] : early.map((r) => `⏳ ${nm(r)}: ${num(r.sent)} sent, too early`)),
     ...finishingOk.map((r) => `🏁 ${nm(r)}: finishing, ${r.interested} interested, ${r.booked} booked`),
+    ...live.filter((r) => halfFailed.has(baseName(r.name))).map((r) => `❌ ${nm(r)}: ${halfFailed.get(baseName(r.name))}`),
   ]);
   section('Approved, ready to launch', once(ready.map((b) => ({ name: nm(b.r), note: '' }))));
-  section('Failed', once(failed.map((b) => ({ name: nm(b.r), note: b.s.where }))));
+  section('Failed', once(failedNext.map((b) => ({ name: nm(b.r), note: b.s.where }))));
   section('Being built', once(inWork.map((b) => ({ name: nm(b.r), note: b.s.where }))));
+  if (drafts.length) section('Drafts', [`${drafts.length} not started: ${drafts.map((b) => nm(b.r)).join(' · ')}`]);
   const item = (tone: ViewItem['tone'], tag: string, r: CampaignRow | null, name: string, detail: string): ViewItem => {
     const p = r ? nameParts(r.name) : null;
     return { tone, tag, name: p?.title ?? name, detail, n: 1, ...(p?.sub ? { sub: p.sub } : {}), ...(r ? { id: r.id } : {}) };
   };
-  const live1 = (tone: ViewItem['tone'], tag: string, r: CampaignRow, pre = '') => item(tone, tag, r, '', `${pre}${statsLine(r)}`);
+  const live1 = (tone: ViewItem['tone'], tag: string, r: CampaignRow, pre = '') => {
+    const half = halfFailed.get(baseName(r.name));
+    return item(tone, tag, r, '', `${half ? `${half} · ` : ''}${pre}${statsLine(r)}`);
+  };
   const group = (tone: ViewItem['tone'], tag: string, items: { r: CampaignRow; note: string }[]) => {
     const m = new Map<string, ViewItem>();
     for (const x of items) { const k = `${x.r.name}|${x.note}`; const e = m.get(k); if (e) e.n++; else m.set(k, item(tone, tag, x.r, '', x.note)); }
@@ -255,7 +268,7 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
   const view: ClientView = {
     client, light: light === '🔴' ? 'red' : light === '🟡' ? 'amber' : 'green', focus, sending: sending.length, finishing: finishing.length, full: fullView, thoughts,
     live: [
-      ...noPause.map((r) => live1('bad', 'Bounce, no auto-pause', r, `${pct(r.bounce)} bounce${fin(r)}, Skip Bounce Pause on · `)),
+      ...noPause.map((r) => live1('bad', 'No auto-pause', r, `${pct(r.bounce)} bounce${fin(r)}, Skip Bounce Pause on · `)),
       ...autoPause.map((r) => live1('warn', 'Pauses itself', r, `${pct(r.bounce)} bounce${fin(r)} · `)),
       ...look.map((r) => live1('warn', 'Needs a look', r)),
       ...well.map((r) => live1('good', 'Doing well', r)),
@@ -264,10 +277,11 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
       ...finishingOk.map((r) => live1('done', 'Finishing', r)),
     ],
     next: [
-      ...(['list', 'copy', 'client OK'] as const).flatMap((k) => group('failed', `${k === 'client OK' ? 'Review' : k[0].toUpperCase() + k.slice(1)} failed`, failed.filter((b) => b.s.where.startsWith(k)).map((b) => ({ r: b.r, note: b.s.where })))),
-      ...group('failed', 'Launch failed', failed.filter((b) => !/^(list|copy|client OK) /.test(b.s.where)).map((b) => ({ r: b.r, note: b.s.where }))),
+      ...(['list', 'copy', 'client OK'] as const).flatMap((k) => group('failed', `${k === 'client OK' ? 'Review' : k[0].toUpperCase() + k.slice(1)} failed`, failedNext.filter((b) => b.s.where.startsWith(k)).map((b) => ({ r: b.r, note: b.s.where })))),
+      ...group('failed', 'Launch failed', failedNext.filter((b) => !/^(list|copy|client OK) /.test(b.s.where)).map((b) => ({ r: b.r, note: b.s.where }))),
       ...group('ready', 'Ready', ready.map((b) => ({ r: b.r, note: 'approved, ready to build and launch' }))),
       ...group('building', 'Being built', inWork.map((b) => ({ r: b.r, note: b.s.where }))),
+      ...(drafts.length ? [item('plain', 'Draft', null, `${drafts.length} draft${drafts.length === 1 ? '' : 's'}, not started`, drafts.map((b) => nm(b.r)).join(' · '))] : []),
     ],
   };
   // The targeting line only where two campaigns would read the same (Alex 2026-12-10: 3 lines per row was too much).
