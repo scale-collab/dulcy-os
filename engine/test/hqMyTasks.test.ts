@@ -125,7 +125,7 @@ test('write-back: done = Status Done, snooze = Due Date tomorrow; only your own 
   assert.deepEqual(await actOnMyTask(at as any, ALEX, 'recT0000000000001', 'snooze', NOW), { status: 200, due: '2026-12-01' });
   assert.deepEqual(at.writes.at(-1), { table: TASKS, id: 'recT0000000000001', fields: { [TF.due]: '2026-12-01' } });
   assert.deepEqual(await actOnMyTask(at as any, ALEX, 'recT0000000000001', 'done', NOW), { status: 200 });
-  assert.deepEqual(at.writes.at(-1), { table: TASKS, id: 'recT0000000000001', fields: { [TF.status]: 'Done' } });
+  assert.deepEqual(at.writes.at(-1), { table: TASKS, id: 'recT0000000000001', fields: { [TF.status]: 'Done', [TF.stage]: 'Completed' } });
   assert.equal((await actOnMyTask(at as any, ALEX, 'recT0000000000002', 'done', NOW)).status, 403);
   assert.equal((await actOnMyTask(at as any, ALEX, 'recT0000000000003', 'done', NOW)).status, 409);
   assert.equal((await actOnMyTask(at as any, ALEX, 'nope', 'done', NOW)).status, 400);

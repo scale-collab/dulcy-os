@@ -266,7 +266,7 @@ async function main() {
         if (apply) {
           const r = await at.get(TASKS, l.id, [TF.notes]);
           const note = `[${nyDate(new Date())}] Closed by HQ cleanup (Alex 2026-11-30: close duplicates and done ones): ${l.why}.`;
-          await at.update(TASKS, l.id, { [TF.status]: 'Done', [TF.notes]: [note, String(r?.fields[TF.notes] ?? '').trim()].filter(Boolean).join('\n\n').slice(0, 5000) });
+          await at.update(TASKS, l.id, { [TF.status]: 'Done', [TF.stage]: 'Completed', [TF.notes]: [note, String(r?.fields[TF.notes] ?? '').trim()].filter(Boolean).join('\n\n').slice(0, 5000) });
         }
       }
       console.log(`${apply ? 'Closed' : 'Would close'} ${lines.length} alert task${lines.length === 1 ? '' : 's'}.${apply ? '' : ' Nothing was changed. Run again with --apply to close them.'}`);

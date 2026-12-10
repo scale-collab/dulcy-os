@@ -222,9 +222,9 @@ async function afterPaid(db: Db, cfg: PayrollCfg, p: PayrollPayload, receipt: Wi
   for (const id of p.taskIds ?? []) {
     if (!at || !/^rec[A-Za-z0-9]{14}$/.test(id)) continue;
     try {
-      await at.update(TASKS, id, { [TF.status]: 'Done' });
+      await at.update(TASKS, id, { [TF.status]: 'Done', [TF.stage]: 'Completed' });
       await db.query(`INSERT INTO hq_agent_writes (agent, by_name, action, target, label, before, after, undo) VALUES ('Ledger',$1,'pm_task_done',$2,$3,$4,$5,$6)`,
-        [by.slice(0, 80), `airtable:${TASKS}/${id}`, p.taskName || 'payroll task', JSON.stringify({ [TF.status]: null }), JSON.stringify({ [TF.status]: 'Done' }), JSON.stringify({ kind: 'airtable', table: TASKS, record: id, fields: { [TF.status]: 'In Progress' } })]);
+        [by.slice(0, 80), `airtable:${TASKS}/${id}`, p.taskName || 'payroll task', JSON.stringify({ [TF.status]: null }), JSON.stringify({ [TF.status]: 'Done', [TF.stage]: 'Completed' }), JSON.stringify({ kind: 'airtable', table: TASKS, record: id, fields: { [TF.status]: 'In Progress', [TF.stage]: null } })]);
       done.push(id);
     } catch { /* the payment stands; the task stays for Alex */ }
   }

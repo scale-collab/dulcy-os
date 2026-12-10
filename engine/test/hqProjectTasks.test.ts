@@ -68,7 +68,9 @@ test('real-shaped: Alex sees his own PM tasks for today: overdue, due today, thi
   assert.equal(pay.copies, 2); assert.equal(pay.ids.length, 2); assert.equal(pay.money, true); assert.equal(pay.agent, 'Ledger'); assert.equal(pay.when, 'Due today');
   assert.deepEqual(v.week.map((r) => [r.name, r.when]), [['Send W-9 to the bank', 'Due 12/3'], ['Record the onboarding video', 'Due 12/5']]);
   assert.deepEqual(v.alerts.map((r) => r.agent), ['Atlas', 'Atlas'], 'bounce / reply-rate alerts are folded, not his work');
-  assert.equal(v.hidden, 3, 'later (12/20), too old (10/01) and undated are counted, not listed');
+  assert.equal(v.hidden, 1, 'only a later task (12/20) waits for its week');
+  assert.equal(v.older.length, 2, 'too old (10/01) and undated are listed, folded (Alex 2026-12-10: no "N not shown" line)');
+  assert.ok(v.older.some((r) => r.when === 'No due date'));
   assert.ok(![...v.overdue, ...v.due, ...v.week].some((r) => r.name === 'Already done'));
 });
 

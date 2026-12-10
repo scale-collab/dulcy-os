@@ -18,6 +18,7 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
   const [error, setError] = useState('');
   const [gone, setGone] = useState<string[]>([]);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [olderOpen, setOlderOpen] = useState(false);
   const load = useCallback(() => {
     api<ProjectTasksData>(`/project-tasks?date=${date}`).then((x) => { setD(x); setGone([]); setError(''); }).catch((e) => setError((e as Error).message));
   }, [date]);
@@ -49,6 +50,7 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
   ];
   const count = groups.reduce((n, g) => n + g.rows.length, 0);
   const alerts = (d.alerts ?? []).filter(live);
+  const older = (d.older ?? []).filter(live);
   const byAgent = Object.entries(alerts.reduce<Record<string, number>>((m, a) => ({ ...m, [a.agent || 'Atlas']: (m[a.agent || 'Atlas'] ?? 0) + 1 }), {}));
 
   return (
@@ -65,13 +67,24 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
             </div>
             <ul className="divide-y divide-line">{g.rows.map((r) => <Row key={r.ids[0]} r={r} late={g.key === 'overdue'} onAct={(w) => void act(r, w)} />)}</ul>
           </div>
-        )) : <p className="px-4 py-3.5 text-sm text-muted">No project tasks overdue, due {dayWord} or in the week after.</p>}
+        )) : <p className="px-4 py-3.5 text-sm text-muted">Nothing overdue, due {dayWord} or in the week after.{older.length ? ' Older and undated tasks are below.' : ''}</p>}
+        {d.matched && older.length > 0 && (
+          <div className="border-t border-line">
+            <button onClick={() => setOlderOpen((x) => !x)} aria-expanded={olderOpen}
+              className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left text-sm text-fg-2 hover:bg-hover">
+              <Icon name="clock" size={15} className="text-muted" />
+              <span className="min-w-0 flex-1">{older.length} older or undated task{older.length === 1 ? '' : 's'}: mark done, move or close</span>
+              <Icon name="chevronDown" size={15} className={cx('text-muted transition', olderOpen && 'rotate-180')} />
+            </button>
+            {olderOpen && <ul className="divide-y divide-line border-t border-line">{older.map((r) => <Row key={r.ids[0]} r={r} late={r.daysLate > 0} onAct={(w) => void act(r, w)} />)}</ul>}
+          </div>
+        )}
         {alerts.length > 0 && (
           <div className="border-t border-line">
             <button onClick={() => setAlertsOpen((x) => !x)} aria-expanded={alertsOpen}
               className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left text-sm text-fg-2 hover:bg-hover">
               <Icon name="users" size={15} className="text-muted" />
-              <span className="min-w-0 flex-1">{alerts.length} campaign alert{alerts.length === 1 ? '' : 's'} the agents handle <span className="text-muted">({byAgent.map(([a, k]) => `${a} ${k}`).join(', ')})</span></span>
+              <span className="min-w-0 flex-1">{alerts.length} campaign alert{alerts.length === 1 ? '' : 's'}, not yours: {byAgent.map(([a, k]) => `${a} (Agent) ${k}`).join(', ')}</span>
               <Icon name="chevronDown" size={15} className={cx('text-muted transition', alertsOpen && 'rotate-180')} />
             </button>
             {alertsOpen && (
@@ -79,7 +92,7 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
                 {alerts.slice(0, 30).map((r) => (
                   <li key={r.ids[0]} className="flex items-center gap-2 px-4 py-2 text-sm">
                     <span className="min-w-0 flex-1 break-words text-fg-2">{r.name}{r.copies > 1 && <span className="ml-1 text-xs text-muted">×{r.copies}</span>}</span>
-                    <button onClick={() => go(`agents/${r.agent || 'Atlas'}`)} className="min-h-9 shrink-0 rounded-lg px-2 text-xs font-medium text-accent-ink hover:bg-hover">{r.agent || 'Atlas'}</button>
+                    <button onClick={() => go(`agents/${r.agent || 'Atlas'}`)} className="min-h-9 shrink-0 rounded-lg px-2 text-xs font-medium text-accent-ink hover:bg-hover">{r.agent || 'Atlas'} (Agent)</button>
                   </li>
                 ))}
               </ul>
@@ -87,7 +100,7 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
           </div>
         )}
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-xs text-muted">
-          <span>{d.hidden ? `${d.hidden} later, undated or old task${d.hidden === 1 ? '' : 's'} not shown` : 'From the project tasks'}</span>
+          <span>From the project tasks</span>
 
         </div>
       </div>

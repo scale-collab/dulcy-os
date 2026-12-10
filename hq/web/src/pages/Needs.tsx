@@ -204,7 +204,7 @@ export default function Needs({ user }: { user: User }) {
       {focus.length > 0 && <FocusNote focus={focus} items={items} />}
       {!items.length ? (
         <div className="rounded-3xl border border-line bg-surface shadow-card">
-          <Empty icon="check" tone="good" title="Nothing on your list today" sub="The team is on it. When something needs your hands (a decision, a campaign to start, a check-in with an agent), it shows up here with what to do and why." />
+          <Empty icon="check" tone="good" title="To-do cleared: a successful day" sub="Nothing needs your hands right now. When something does (a decision, a campaign to start, a check-in with an agent), it shows up here with what to do and why." />
         </div>
       ) : (() => {
         // The numbers stay Ada's order; the notification's items are shown first.
@@ -275,12 +275,10 @@ function TodoCard({ n, pos, onAct, owner, focused }: { n: TodoItem; pos: number;
   const second = n.link && !primaryIsLink ? n.link : null;
 
   return (
-    <article aria-label={`${pos}. ${whoLabel(n)}: ${n.title}`} aria-current={focused ? 'true' : undefined} className={cx('min-w-0 rounded-2xl border bg-surface p-4 shadow-card sm:p-5', focused ? 'border-accent ring-2 ring-accent/40' : pos === 1 ? 'border-line-strong' : 'border-line')}>
+    <article aria-label={`${whoLabel(n)}: ${n.title}`} aria-current={focused ? 'true' : undefined} className={cx('min-w-0 rounded-2xl border bg-surface p-4 shadow-card sm:p-5', focused ? 'border-accent ring-2 ring-accent/40' : pos === 1 ? 'border-line-strong' : 'border-line')}>
       <div className="flex items-start gap-3">
-        <span className="relative shrink-0">
-          <NeedFace n={n} />
-          <span aria-hidden="true" className="tabular absolute -left-1.5 -top-1.5 grid h-5 min-w-5 place-items-center rounded-full bg-ink px-1 text-[11px] font-bold text-ink-fg ring-2 ring-surface">{pos}</span>
-        </span>
+        {/* No order number on the face (Alex 2026-12-10: "the numbers next to names are confusing"); the list is already most important first. */}
+        <span className="relative shrink-0"><NeedFace n={n} /></span>
         <div className="min-w-0 flex-1">
           <div className="flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted">
             <span className="font-semibold text-fg-2">{whoLabel(n)}</span>

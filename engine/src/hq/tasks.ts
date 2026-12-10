@@ -99,7 +99,7 @@ export async function markDone(at: Pick<HqAirtable, 'get' | 'update'>, id: strin
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a task id' };
   const r = await at.get(TASKS, id, [TF.name, TF.status]);
   if (!r) return { status: 404, error: 'task not found' };
-  await at.update(TASKS, id, { [TF.status]: 'Done' });
+  await at.update(TASKS, id, { [TF.status]: 'Done', [TF.stage]: 'Completed' });
   return { status: 200 };
 }
 

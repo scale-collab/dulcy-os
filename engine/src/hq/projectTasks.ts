@@ -23,7 +23,13 @@ export interface ProjectTaskRow {
   /** "Overdue 4 d (due 11/26)", "Due today", "Due 12/3". */
   when: string;
 }
-export interface ProjectTaskSections { overdue: ProjectTaskRow[]; due: ProjectTaskRow[]; week: ProjectTaskRow[]; alerts: ProjectTaskRow[]; hidden: number }
+export interface ProjectTaskSections {
+  overdue: ProjectTaskRow[]; due: ProjectTaskRow[]; week: ProjectTaskRow[]; alerts: ProjectTaskRow[];
+  /** Undated or 30+ days late (Alex 2026-12-10: no "N not shown" line; show them, folded, so they can be closed). */
+  older: ProjectTaskRow[];
+  /** Due after the week shown: they appear when their week comes (no longer printed). */
+  hidden: number;
+}
 export interface ProjectTasksView extends ProjectTaskSections {
   date: string; today: string; matched: boolean; who: string; airtableUrl: string; readAt: string;
 }
@@ -51,32 +57,35 @@ export function projectTaskSections(tasks: MyTask[], date: string, opts: { skip?
   const weekEnd = addDays(date, MY_TASKS_LIMITS.weekDays);
   const groups = new Map<string, { t: MyTask; ids: string[] }>();
   let hidden = 0;
-  const sections: ProjectTaskSections = { overdue: [], due: [], week: [], alerts: [], hidden: 0 };
+  const sections: ProjectTaskSections = { overdue: [], due: [], week: [], alerts: [], older: [], hidden: 0 };
   for (const t of tasks) {
     const due = (t.due || '').slice(0, 10);
     const late = due && due < date ? daysFrom(due, date) : 0;
     const inWindow = !!due && (due === date || (due > date && due <= weekEnd) || (due < date && late < MY_TASKS_LIMITS.staleOverdueDays));
-    if (!inWindow) { if (!isAutoAlert(t.name)) hidden++; continue; }
+    const old = !due || (due < date && late >= MY_TASKS_LIMITS.staleOverdueDays);
+    if (!inWindow && (isAutoAlert(t.name) || !old)) { if (!isAutoAlert(t.name)) hidden++; continue; }
     if (!isAutoAlert(t.name) && skip.has(titleKey(t.name))) continue;
-    const k = `${isAutoAlert(t.name) ? 'a' : 'o'}|${titleKey(t.name)}|${due}`;
+    const k = `${isAutoAlert(t.name) ? 'a' : old ? 'z' : 'o'}|${titleKey(t.name)}|${due}`;
     const g = groups.get(k);
     if (g) g.ids.push(t.id); else groups.set(k, { t, ids: [t.id] });
   }
-  for (const { t, ids } of groups.values()) {
-    const due = t.due.slice(0, 10);
-    const late = due < date ? daysFrom(due, date) : 0;
-    const when = late ? `Overdue ${late} d (due ${slashDay(due)})` : due === today ? 'Due today' : `Due ${slashDay(due)}`;
+  for (const [k, { t, ids }] of groups.entries()) {
+    const due = (t.due || '').slice(0, 10);
+    const late = due && due < date ? daysFrom(due, date) : 0;
+    const when = !due ? 'No due date' : late ? `Overdue ${late} d (due ${slashDay(due)})` : due === today ? 'Due today' : `Due ${slashDay(due)}`;
     const row: ProjectTaskRow = {
       ids, name: t.name, due, client: t.client, copies: ids.length, money: t.money,
       agent: t.agent === 'Ledger' && opts.owner === false ? '' : t.agent, priority: t.priority, notes: t.notes.slice(0, 600), daysLate: late, when,
     };
     if (isAutoAlert(t.name)) sections.alerts.push(row);
+    else if (k.startsWith('z|')) sections.older.push(row);
     else (due < date ? sections.overdue : due === date ? sections.due : sections.week).push(row);
   }
   const byDue = (a: ProjectTaskRow, b: ProjectTaskRow) => a.due.localeCompare(b.due) || (PRIO[a.priority] ?? 4) - (PRIO[b.priority] ?? 4) || a.name.localeCompare(b.name);
   sections.overdue.sort((a, b) => a.daysLate - b.daysLate || byDue(a, b)); // what slipped yesterday first
   sections.due.sort(byDue); sections.week.sort(byDue);
   sections.alerts.sort((a, b) => a.daysLate - b.daysLate || byDue(a, b));
+  sections.older.sort((a, b) => (a.due ? 0 : 1) - (b.due ? 0 : 1) || a.daysLate - b.daysLate || byDue(a, b));
   sections.hidden = hidden;
   return sections;
 }

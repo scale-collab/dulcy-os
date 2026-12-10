@@ -1047,7 +1047,7 @@ test("needs = today's to-do (Batch 4b): ONE decisions line, campaigns to start, 
   const now = Date.parse('2026-11-25T15:00:00.000Z');
   const items = aggregateNeeds({ owner: true, decisions, issues, signups: 1, asks, tasks, failed, now });
   assert.deepEqual(items.map((i) => i.key), [
-    'decisions', 'inbox', 'campaigns', 'ask:2', 'money', 'issue:recISSUE000000001', 'checkin:failed:Ledger', 'checkin:failed:Riley',
+    'decisions', 'campaigns', 'ask:2', 'money', 'issue:recISSUE000000001', 'checkin:failed:Ledger', 'checkin:failed:Riley',
     'checkin:late:Ledger', 'checkin:late:Echo', 'checkin:late:Riley', 'ask:1', 'ask:5', 'ask:6', 'signups',
   ], "Ada's order: importance, then Do now, then money / client-facing, then the oldest");
   const d = items[0];
@@ -1056,7 +1056,9 @@ test("needs = today's to-do (Batch 4b): ONE decisions line, campaigns to start, 
     'ONE line for every other pile (never per decision or pile); the manual fix is on its issue card; money is on the Ledger item');
   assert.equal(d.todo, 'Open Decisions and clear them.');
   assert.match(d.why, /^Only you can decide these/);
-  const inboxLine = items.find((i) => i.key === 'inbox')!;
+  // Alex 2026-12-10: the Inbox line is the inbox manager's to-do, not the owner's.
+  assert.ok(!items.some((i) => i.key === 'inbox'));
+  const inboxLine = aggregateNeeds({ owner: false, decisions, issues, signups: 0, asks: [], tasks: [], failed: [], now }).find((i) => i.key === 'inbox')!;
   assert.deepEqual([inboxLine.agent, inboxLine.title, inboxLine.count, inboxLine.action], ['Echo', '105 replies waiting in the Inbox (oldest waiting 9 h)', 105, { label: 'Open Inbox', href: 'inbox' }]);
   const c = items.find((i) => i.key === 'campaigns')!;
   assert.deepEqual([c.agent, c.title, c.count, c.group, c.clientFacing], ['Atlas', 'Check with Atlas: 2 campaigns past 60% have no next campaign', 2, 'now', true]);

@@ -432,7 +432,7 @@ export async function syncPmAlerts(db: Db, at: Pick<AirtableClient, 'list' | 'up
     const a = byKey.get(t.source_key);
     if (t.status === 'done' && a && !/^Closed (in Airtable|in the PM tasks)/.test(String(t.done_note))) {
       const note = `[${nyDate(now)}] Done by ${t.agent} in HQ: ${String(t.done_note || 'handled').slice(0, 300)}`;
-      for (const id of a.ids) { await at.update(TASKS, id, { [TF.status]: 'Done', [TF.notes]: note }); out.closedAirtable++; }
+      for (const id of a.ids) { await at.update(TASKS, id, { [TF.status]: 'Done', [TF.stage]: 'Completed', [TF.notes]: note }); out.closedAirtable++; }
       dropTaskCache();
     } else if (t.status !== 'done' && !a) {
       // Not in today's fresh list: closed in Airtable (or old). Close the HQ task.

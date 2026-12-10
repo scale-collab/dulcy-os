@@ -103,7 +103,7 @@ test('member Decisions: only Ada\'s and Echo\'s cards; a member cannot decide a 
   assert.equal(await decideRefusal(at as never, 'recA0000000000003', true), null);
 });
 
-test('to-do: reply cards become ONE "replies waiting in the Inbox" line (owner and member); a member gets no agent check-ins and no other piles', () => {
+test('to-do: reply cards become ONE "replies waiting in the Inbox" line (the inbox manager only, Alex 2026-12-10); a member gets no agent check-ins and no other piles', () => {
   const now = Date.parse('2026-12-01T16:00:00.000Z');
   const inbox = { waiting: 4, followups: 1, oldest: '2026-12-01T12:00:00.000Z' };
   const failed = [{ agent: 'Echo', fails: [{ kind: 'sean.draft', at: '2026-12-01T15:00:00.000Z', error: 'boom' }] }];
@@ -116,7 +116,7 @@ test('to-do: reply cards become ONE "replies waiting in the Inbox" line (owner a
   assert.equal(member.find((i) => i.kind === 'decisions')!.count, 1, 'only Ada\'s card');
   const owner = aggregateNeeds({ owner: true, decisions: CARDS, issues: [], signups: 0, asks: [], inbox, failed, now });
   assert.equal(owner.find((i) => i.kind === 'decisions')!.count, 4, 'Campaigns, Fixes, Sales, Ada: no reply cards');
-  assert.ok(owner.some((i) => i.kind === 'inbox'));
+  assert.ok(!owner.some((i) => i.kind === 'inbox'), 'Alex 2026-12-10: the Inbox line is the inbox manager list, not the owner list');
   assert.ok(owner.some((i) => i.kind === 'checkin'), 'the owner still gets check-ins');
   // memberInbox from Inbox rows: pressed drafts are not waiting; follow-up drafts are follow-ups.
   const rows = [{ tab: 'approve', pressed: '', kind: 'reply', at: 'b' }, { tab: 'approve', pressed: 'Approve Draft', kind: 'reply', at: 'a' }, { tab: 'nodraft', pressed: '', kind: 'reply', at: 'c' }, { tab: 'approve', pressed: '', kind: 'followup', at: 'd' }] as never;
