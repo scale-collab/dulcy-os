@@ -165,6 +165,30 @@ async function main() {
       const how = r.via === 'smtp' ? `SMTP ${cfg.smtpHost}:${cfg.smtpPort} as ${cfg.smtpUser}` : r.via === 'close' ? `Close (lead ${cfg.portalCodeLeadId})` : 'nothing';
       if (r.ok) console.log(`OK: test email sent to ${args[0]} via ${how}, from ${r.from}. Check the inbox (and spam).${r.via === 'close' ? ' Close only accepted it: check in Close that it shows sent, not error.' : ''}`);
       else { console.log(`FAILED via ${how}, from ${r.from}: ${r.error}`); process.exitCode = 1; }
+    } else if (cmd === 'airtable-mirror') {
+      // Airtable → Postgres copy (2026-12-10). `status`: rows and last read per table, and the secret fields not copied.
+      // `run`: one copy run now (read-only on Airtable, paced like the background one).
+      const m = await import('./airtable/mirror.js');
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      if (args[0] === 'run') {
+        if (!cfg.airtableApiKey) throw new Error('AIRTABLE_API_KEY is not set on this server');
+        const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+        const r = await m.mirrorRun({ db, at, gapMs: cfg.airtableMirrorGapMs, pagesPerRun: Number(flag(args, '--pages')) || cfg.airtableMirrorPagesPerRun });
+        if (r.busy) { console.log('Another copy run is going (the engine\'s own, or another CLI run). Try again in a minute.'); return; }
+        console.log(`Run: ${r.pages} reads, ${r.rows} rows copied, ${Math.round(r.ms / 1000)} s.${r.stoppedBy429 ? ' Stopped: Airtable said too many requests.' : ''}`);
+        for (const t of r.tables) console.log(`  ${t.name}: ${t.rows} rows (${t.mode})`);
+        for (const e of r.errors) console.log(`  ERROR ${e}`);
+      } else {
+        const rows = await m.mirrorStatus(db);
+        if (!rows.length) console.log('No tables copied yet (the first run starts about 45 s after the engine starts).');
+        let total = 0;
+        for (const t of rows) {
+          total += t.rows;
+          console.log(`${t.name.padEnd(36)} ${String(t.rows).padStart(6)} rows  changes ${t.lastSync}  full ${t.lastFull}${t.inProgress ? '  (full read going)' : ''}${t.error ? `  ERROR ${t.error}` : ''}`);
+          if (t.skipped.length) console.log(`    not copied (secret): ${t.skipped.join(', ')}`);
+        }
+        if (rows.length) console.log(`Total: ${rows.length} tables, ${total} rows. Mirror is ${cfg.airtableMirrorOn ? 'on' : 'off (AIRTABLE_MIRROR=off)'}.`);
+      }
     } else if (cmd === 'sheets-share-commenter') {
       // Alex 2026-12-04: every engine sheet is "anyone with the link can comment". New sheets get it on
       // create; this sets it on the ones made before (all of lead_list_sheets, or the IDs given).

@@ -123,6 +123,21 @@ export function createAirtableClient(o: AirtableOptions) {
       const r = await call('GET', '/tables', undefined, root);
       return Array.isArray(r?.tables) ? r.tables : [];
     },
+    /**
+     * ONE page (up to 100 records) for the Postgres copy (airtable/mirror.ts, Alex 2026-12-10). POST listRecords, so a
+     * 300-field table's field list does not overflow the URL. Read-only. Same key-field rule as list(): refused, and stripped.
+     */
+    async listPage(tableId: string, o: { formula?: string; fieldIds: string[]; offset?: string }): Promise<{ records: AirtableRecord[]; offset?: string }> {
+      if (o.fieldIds.some(isBisonKeyField) || (o.formula ?? '').includes(BISON_KEY_FIELD) || /\{\s*emailbison\s*api\s*\}/i.test(o.formula ?? '')) {
+        throw new PermanentError('Database: the "EmailBison API" field is never read here (a workspace key)');
+      }
+      const body: Record<string, unknown> = { returnFieldsByFieldId: true, pageSize: 100, fields: o.fieldIds };
+      if (o.formula) body.filterByFormula = o.formula;
+      if (o.offset) body.offset = o.offset;
+      const r = await call('POST', `/${tableId}/listRecords`, body);
+      const records = (r.records ?? []).map((x: any) => ({ id: String(x.id), fields: stripBisonKey(x.fields ?? {}), ...(x.createdTime ? { createdTime: String(x.createdTime) } : {}) }));
+      return { records, ...(r.offset ? { offset: String(r.offset) } : {}) };
+    },
     /** Create one record (fields by ID); returns its record ID. */
     async create(tableId: string, fields: Record<string, unknown>): Promise<string> {
       const r = await call('POST', `/${tableId}`, { records: [{ fields }], typecast: true });

@@ -31,3 +31,25 @@ test('429 is a rate limit: RetryableError carrying Airtable\'s 30-second wait; 5
   status = 503;
   await assert.rejects(at.list('tblX', 'TRUE()', ['fldA']), (e: unknown) => e instanceof RetryableError && e.retryAfterMs === undefined);
 });
+
+test('listPage (Postgres copy): one POST page by field ID; the EmailBison key field is refused and stripped', async () => {
+  const { BISON_KEY_FIELD } = await import('../src/providers/airtable.js');
+  const { PermanentError } = await import('../src/errors.js');
+  const seen: { method?: string; url: string; body: any }[] = [];
+  const fetchImpl = (async (u: string, init: RequestInit) => {
+    seen.push({ method: init.method, url: String(u), body: JSON.parse(String(init.body ?? '{}')) });
+    return new Response(JSON.stringify({ records: [{ id: 'recA', createdTime: '2026-12-01T00:00:00.000Z', fields: { fldA: 'x', [BISON_KEY_FIELD]: 'LEAKED' } }], offset: 'itr1/recA' }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const at = createAirtableClient({ apiKey: 'k', baseId: 'appPACE0000000004', baseUrl: 'http://127.0.0.1:1', fetchImpl });
+  // Refused before any request: by field ID, and in the formula by ID or by name.
+  for (const o of [{ fieldIds: ['fldA', BISON_KEY_FIELD] }, { fieldIds: ['fldA'], formula: `{${BISON_KEY_FIELD}}!=''` }, { fieldIds: ['fldA'], formula: `{EmailBison API}!=''` }]) {
+    await assert.rejects(at.listPage('tblX', o), (e: unknown) => e instanceof PermanentError && /never read/.test((e as Error).message));
+  }
+  assert.equal(seen.length, 0);
+  const p = await at.listPage('tblX', { fieldIds: ['fldA'], formula: 'TRUE()', offset: 'itr0' });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].method, 'POST');
+  assert.match(seen[0].url, /\/v0\/appPACE0000000004\/tblX\/listRecords$/);
+  assert.deepEqual(seen[0].body, { returnFieldsByFieldId: true, pageSize: 100, fields: ['fldA'], filterByFormula: 'TRUE()', offset: 'itr0' });
+  assert.deepEqual(p, { records: [{ id: 'recA', createdTime: '2026-12-01T00:00:00.000Z', fields: { fldA: 'x' } }], offset: 'itr1/recA' }, 'key field stripped from an answer that had it');
+});

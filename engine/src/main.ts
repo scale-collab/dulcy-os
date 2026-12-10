@@ -15,6 +15,7 @@ import { startTaskWaits } from './hq/taskWaits.js';
 import { startCardRevisions } from './hq/cardRevise.js';
 import { createAirtableClient } from './providers/airtable.js';
 import { setUsageSink } from './providers/claude.js';
+import { startMirror } from './airtable/mirror.js';
 import { aiUsageSink } from './hq/aiSpend.js';
 
 const cfg = loadConfig();
@@ -57,6 +58,11 @@ startTaskWaits(db, cfg, stop.signal, cfg.airtableApiKey ? createAirtableClient({
 // Request changes (2026-12-02): every 20 s the locked cards' revisions move on (the revised card replaces the old one,
 // or the wait runs out and the card unlocks) (hq/cardRevise.ts).
 startCardRevisions(db, cfg, stop.signal);
+// Airtable → Postgres copy (migration step 1, Alex 2026-12-10): read-only, about 1 Airtable read a second at most, secrets
+// never copied (airtable/mirror.ts). AIRTABLE_MIRROR=off stops it. Nothing reads the copy yet.
+if (cfg.airtableMirrorOn && cfg.airtableApiKey) {
+  startMirror({ db, at: createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }), gapMs: cfg.airtableMirrorGapMs, pagesPerRun: cfg.airtableMirrorPagesPerRun }, stop.signal);
+}
 // Copy-change cards drawn like the copy card (Alex 2026-12-08): open ones made earlier are redrawn once at start.
 if (cfg.airtableApiKey) {
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
