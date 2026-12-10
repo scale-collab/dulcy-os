@@ -994,3 +994,13 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-09: Reply cards close themselves when Alex already answered (Alex)
 - **Rule:** An open Send card from Cole or Atlas (Gmail email, Close email, Close text, Slack reply) is cancelled automatically, never sent, once Alex answered that conversation himself: a sent Gmail in that thread (or to that address), an outgoing email/text/call on the Close lead, or a reply in that Slack thread by a Dulcy person (or a new channel message by Alex). Checked every 5 minutes, cards up to 14 days old. The card then reads "Cancelled by Alex (answered in …)". `DRAFT_AUTOCLOSE=off` stops it.
 - **Why:** Alex: "can we make it where the reply card goes away if i reply to it in slack/gmail/sms?" (Cole and Atlas cards, not Echo's).
+
+### 2026-12-10: Ada's brief and Atlas's client report are Alex's two daily reports (Alex)
+- **Rule:**
+  - **Ada's brief** covers the whole company but Echo's reply pile does not fill it. "Waiting on you" counts only real decisions (bounce, purchase cards, approvals), oldest 8 listed, "N more in Decisions"; replies and follow-ups are one "Not counted" line (Josh works them).
+  - **Campaigns** count only campaigns sending new leads (under 95% sent). Finishing (95%+, follow-ups only) is counted apart. A "main" record that sends through its "- Direct Emails" / "- Generic Emails" parts is not a campaign (it was counted twice: "39 live" was 30). Each problem campaign is its own bullet.
+  - **What the agents did** lists every agent (Atlas, Scout, Scribe, Echo, Riley, Cole, Ledger, Sienna), "nothing logged" when none; Echo is one count line. No "+N more" that cannot be opened.
+  - **Top 5** comes from Alex's to-do list (Needs you, ranked), without Echo's replies; one per line.
+  - **Purchases** = open "Approve Purchase" cards in Decisions, not the Spam Remediation Queue (the 113 there were cancelled .info domains, nothing to buy).
+  - **Atlas's client report** runs with the brief: per active client (Dulcy included) the live campaigns, full volume yes/no (inboxes with spare room = no), how each campaign is doing, what is being built (list done? copy done? client OK?), one focus line, and a "Focus today" list at the top, red clients first. A live campaign of an inactive client is flagged under "Check in Airtable". On Today beside Campaigns, with "Open full" on both reports.
+- **Why:** Alex 2026-12-10: "+15 more… where do I click?", "Echo is a Josh thing", "39 active… this better be active campaigns", "I need Atlas's report too… client by client… are we sending at full volume? is the list done? is the copy done?"

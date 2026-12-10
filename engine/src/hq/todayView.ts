@@ -76,11 +76,11 @@ interface Build {
   done: Promise<TodayPayload>;
   blockErrors: string[];
 }
-interface Core { brief: Brief | null; team: unknown[]; reports: unknown[]; signups?: number }
-interface Brief { title: string; body: string; created: string; dryRun: boolean; /** Who wrote it (a member's reply brief: Atlas); absent = Ada. */ agent?: string }
+interface Core { brief: Brief | null; clientReport?: Brief | null; team: unknown[]; reports: unknown[]; signups?: number }
+interface Brief { title: string; body: string; created: string; dryRun: boolean; /** The saved report (HQ opens the full text at report/<id>). */ id?: number; /** Who wrote it (a member's reply brief: Atlas); absent = Ada. */ agent?: string }
 interface NeedsOut { items: NeedItem[]; errors: string[] }
 export interface TodayPayload {
-  signups?: number; brief: Brief | null; team: unknown[]; activity: unknown | null;
+  signups?: number; brief: Brief | null; /** Atlas's daily client report (owner only, 2026-12-10). */ clientReport?: Brief | null; team: unknown[]; activity: unknown | null;
   decisions: Record<string, number>;
   needs: { top: NeedItem[]; counts: ReturnType<typeof needCounts>; errors: string[] } | null;
   campaigns: unknown | null; week: unknown | null; blockErrors: string[]; reports: unknown[];
@@ -110,13 +110,15 @@ function startBuild(d: TodayDeps, role: Role): Build {
   settle(decisions, (s) => { b.parts.decisions = s; });
   decisions.catch(() => undefined);
   const core = (async (): Promise<Core> => {
-    const [health, brief, recent, signups] = await Promise.all([
+    const [health, brief, recent, signups, clients] = await Promise.all([
       jobHealth(db),
       db.query(`SELECT * FROM hq_reports WHERE kind='brief' ORDER BY id DESC LIMIT 1`).then((r) => r.rows[0] ?? null),
       d.reports(owner),
       owner ? pendingCount(db) : Promise.resolve(undefined),
+      owner ? db.query(`SELECT * FROM hq_reports WHERE kind='client_report' ORDER BY id DESC LIMIT 1`).then((r) => r.rows[0] ?? null) : Promise.resolve(null),
     ]);
-    let briefOut: Brief | null = brief ? { title: brief.title, body: brief.body, created: new Date(brief.created_at).toISOString(), dryRun: brief.dry_run } : null;
+    let briefOut: Brief | null = brief ? { id: Number(brief.id), title: brief.title, body: brief.body, created: new Date(brief.created_at).toISOString(), dryRun: brief.dry_run } : null;
+    const clientReport: Brief | null = clients ? { id: Number(clients.id), title: clients.title, body: clients.body, created: new Date(clients.created_at).toISOString(), dryRun: clients.dry_run, agent: 'Atlas' } : null;
     if (!briefOut) {
       // Before the first saved brief: the text of the latest ada.brief job.
       const j = (await db.query(`SELECT result, updated_at, dry_run FROM jobs WHERE kind='ada.brief' AND status='succeeded' ORDER BY id DESC LIMIT 1`)).rows[0];
@@ -126,7 +128,7 @@ function startBuild(d: TodayDeps, role: Role): Build {
     // A member's brief is Atlas's brief about replies only (Alex 2026-12-01): its own part below, never Ada's.
     if (!owner) briefOut = null;
     // The team check says whether each agent ran; decisions waiting are in the to-do line, not here.
-    return { brief: briefOut, team: teamCheck(health, [], Date.now(), visible), reports: recent, ...(owner ? { signups: signups as number } : {}) };
+    return { brief: briefOut, ...(owner ? { clientReport } : {}), team: teamCheck(health, [], Date.now(), visible), reports: recent, ...(owner ? { signups: signups as number } : {}) };
   })();
   settle(core, (s) => { b.parts.core = s; });
   // A member's brief: Atlas's about replies, from the Inbox's copy (its own part: a cold Emails read never holds Today up).
@@ -175,7 +177,7 @@ export function assemble(b: Build, last: TodayPayload | null): TodayPayload {
     pending.push(key);
     return null;
   };
-  const core = p.core?.ok ? p.core.v! : { brief: last?.brief ?? null, team: last?.team ?? [], reports: last?.reports ?? [], ...(owner ? { signups: last?.signups ?? 0 } : {}) };
+  const core: Core = p.core?.ok ? p.core.v! : { brief: last?.brief ?? null, clientReport: last?.clientReport ?? null, team: last?.team ?? [], reports: last?.reports ?? [], ...(owner ? { signups: last?.signups ?? 0 } : {}) };
   const cards = p.decisions ? (p.decisions.ok ? p.decisions.v! : []) : null;
   let decisions: Record<string, number>;
   // Replies are the Inbox line in Do now, not a Decisions pile (2026-12-01).
@@ -202,7 +204,7 @@ export function assemble(b: Build, last: TodayPayload | null): TodayPayload {
   const week = pick('week', p.week, () => last!.week);
   const activity = pick('activity', p.activity, () => last!.activity);
   return {
-    ...(owner ? { signups: (core as Core).signups ?? 0 } : {}),
+    ...(owner ? { signups: (core as Core).signups ?? 0, clientReport: core.clientReport ?? null } : {}),
     brief: owner ? core.brief : p.replyBrief?.ok ? p.replyBrief.v ?? null : last?.brief ?? null, team: core.team, activity, decisions, needs, campaigns, week,
     blockErrors: [...b.blockErrors], reports: core.reports,
     pending: [...new Set(pending)], asOf: new Date(b.started).toISOString(), ...(stale ? { stale: true } : {}),

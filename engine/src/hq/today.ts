@@ -11,7 +11,7 @@
 // Read only. Airtable reads are cached (one copy for everyone); the page itself is served by todayView.ts.
 import type { Db } from '../db/pool.js';
 import type { HqAirtable } from './decisions.js';
-import { buildRows, cachedCampaigns, CAMPAIGN_LIMITS, type CampaignRow } from './campaigns.js';
+import { buildRows, cachedCampaigns, CAMPAIGN_LIMITS, sendingLive, type CampaignRow } from './campaigns.js';
 import { agencyPerf, perfText, pool, type AgencyPerf } from '../campaign/perfText.js';
 import { ACTIVITY, canonAgent } from '../activity.js';
 import type { AgentName } from './agents.js';
@@ -80,7 +80,7 @@ export interface CampaignGroups {
 export function campaignGroups(rows: CampaignRow[], readAt = '', max = 6): CampaignGroups {
   const rate = agencyRate(rows);
   const agency = agencyPerf(rows.map((r) => ({ sent: r.sent, interested: r.interested, replies: r.replies, meetings: r.bookedKnown === false ? null : r.booked })), HOW_LIMITS.minSent);
-  const live = rows.filter((r) => r.group === 'live' && r.clientActive !== false).map((r) => campaignHow(r, rate, agency.perMeeting));
+  const live = sendingLive(rows).map((r) => campaignHow(r, rate, agency.perMeeting));
   const sorters: Record<How, (a: HowCampaign, b: HowCampaign) => number> = {
     look: (a, b) => b.sent - a.sent, well: (a, b) => b.interested / Math.max(1, b.sent) - a.interested / Math.max(1, a.sent),
     pace: (a, b) => b.interested - a.interested, time: (a, b) => b.sent - a.sent,

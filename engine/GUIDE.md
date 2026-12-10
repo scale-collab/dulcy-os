@@ -1217,6 +1217,18 @@ Each area has its one-line status and, under it, the detail (Round 6, 2026-11-28
 - **Top 3** things only Alex can unblock. **Fridays:** weekly scorecard per client (interested, booked, sent; this week vs last).
 - **Agent work** (2026-11-25): every agent task that is late (past its due date) or stuck (no update for 2+ days), one line each, at most 5 ("• Atlas: New campaign for MJJ (no update for 3 d) → re-queued"). A stuck task with an engine job behind it is re-queued through the normal queue (only when the brief runs live). Nothing late: one line, "every task is on time and moving".
 - Switch: `ADA_BRIEF=on` and `ada.brief` in LIVE_STAGES. Today's calendar is not in v1 (the engine has no calendar read yet).
+- **2026-12-10 rework (Alex):**
+  - **Waiting on you** = real decisions only (bounce, purchase cards, approvals), oldest 8, then "N more in Decisions". Replies and follow-ups are one line: "Not counted: N replies / follow-ups on Echo's pile (Josh works these)".
+  - **Campaigns** = "X sending new leads · Y finishing (95%+)". A main record that sends through its "- Direct Emails" / "- Generic Emails" parts is not counted (`hq/campaignContainers.ts`; Today's Campaigns block uses the same rule). Each problem campaign on its own bullet; ends with "Client by client: see Atlas's client report".
+  - **Accounts** purchases = open "Approve Purchase" cards in Decisions.
+  - **What the agents did** = every agent, "nothing logged" when none; Echo is one count line; no "+N more".
+  - **Top 5 for you** = the top of the Needs-you to-do list (Echo's replies left out), one per line.
+- **Atlas's client report** (`agents/atlasDaily.ts`, runs right after the brief, same Slack DM, saved as a report): "Focus today" numbered list, then one block per active client (Dulcy included), red first:
+  - Live: N sending, N finishing · Full volume: Yes (until about M/D) / No (inboxes have spare room since M/D: launch the next one) / No (nothing sending) / UNKNOWN.
+  - One line per campaign: 🛑 over 4% bounce, ⚠️ needs a look, ✅ doing well, ➖ on pace, ⏳ too early (under 500 sent), 🏁 finishing.
+  - 🔨 Next up: each campaign being built with "List ✓ · Copy: client review · Client OK: not started".
+  - "Check in Airtable": live campaigns of inactive clients (pause or mark Completed).
+- **On Today:** Ada's brief and Atlas's client report (below Campaigns) each have **Open full**, which opens the whole report.
 
 ## Ledger, the accountant (2026-11-25)
 **What it does (read only, never pays or moves money):**
