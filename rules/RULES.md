@@ -1017,3 +1017,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: Reports are scannable: number emojis, short names, one campaign per line (Alex)
 - **Rule:** Numbered to-do lists in reports use 1️⃣ 2️⃣ 3️⃣. Atlas's client report: a "Do first" list, then per client one status line, one 👉 action line and short sections (Live / Approved, ready to launch / Launch failed / Being built), one campaign per line with its short name (no targeting details, no cut-off names), repeats shown once.
 - **Why:** Alex 2026-12-10 on the first client report: "This isn't helpful. Too hard to read." and "I miss the number emojis for the 1 2 3 4."
+
+### 2026-12-10: Reports in HQ are drawn in color, like the Campaigns page (Alex)
+- **Rule:** In HQ, Atlas's client report shows as colored cards, not paragraphs: the to-do first, then each client with a red/amber/green marker, pills for the numbers, the one action highlighted, and a colored tag per campaign. Slack keeps the plain text. New HQ reports follow this style.
+- **Why:** Alex 2026-12-10: "make it visually pleasing like … campaigns, the colors and the text" and "I just want to be able to look at it and know what I need to do."

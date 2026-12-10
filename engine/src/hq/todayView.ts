@@ -77,7 +77,7 @@ interface Build {
   blockErrors: string[];
 }
 interface Core { brief: Brief | null; clientReport?: Brief | null; team: unknown[]; reports: unknown[]; signups?: number }
-interface Brief { title: string; body: string; created: string; dryRun: boolean; /** The saved report (HQ opens the full text at report/<id>). */ id?: number; /** Who wrote it (a member's reply brief: Atlas); absent = Ada. */ agent?: string }
+interface Brief { title: string; body: string; created: string; dryRun: boolean; /** The saved report (HQ opens the full text at report/<id>). */ id?: number; /** Who wrote it (a member's reply brief: Atlas); absent = Ada. */ agent?: string; /** Structured view (Atlas's client report: colored cards). */ data?: unknown }
 interface NeedsOut { items: NeedItem[]; errors: string[] }
 export interface TodayPayload {
   signups?: number; brief: Brief | null; /** Atlas's daily client report (owner only, 2026-12-10). */ clientReport?: Brief | null; team: unknown[]; activity: unknown | null;
@@ -118,7 +118,7 @@ function startBuild(d: TodayDeps, role: Role): Build {
       owner ? db.query(`SELECT * FROM hq_reports WHERE kind='client_report' ORDER BY id DESC LIMIT 1`).then((r) => r.rows[0] ?? null) : Promise.resolve(null),
     ]);
     let briefOut: Brief | null = brief ? { id: Number(brief.id), title: brief.title, body: brief.body, created: new Date(brief.created_at).toISOString(), dryRun: brief.dry_run } : null;
-    const clientReport: Brief | null = clients ? { id: Number(clients.id), title: clients.title, body: clients.body, created: new Date(clients.created_at).toISOString(), dryRun: clients.dry_run, agent: 'Atlas' } : null;
+    const clientReport: Brief | null = clients ? { id: Number(clients.id), title: clients.title, body: clients.body, created: new Date(clients.created_at).toISOString(), dryRun: clients.dry_run, agent: 'Atlas', data: clients.data ?? undefined } : null;
     if (!briefOut) {
       // Before the first saved brief: the text of the latest ada.brief job.
       const j = (await db.query(`SELECT result, updated_at, dry_run FROM jobs WHERE kind='ada.brief' AND status='succeeded' ORDER BY id DESC LIMIT 1`)).rows[0];

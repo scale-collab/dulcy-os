@@ -1,0 +1,97 @@
+// Atlas's client report, drawn in color (Alex 2026-12-10: "make it visually pleasing like … campaigns, the colors and
+// the text … I just want to be able to look at it and know what I need to do"). Reads hq_reports.data from
+// engine/src/agents/atlasDaily.ts clientReportData: the to-do first, then one card per client, red first.
+import { Card, cx, Icon, Pill, StatusDot } from '../ui';
+
+type ItemTone = 'bad' | 'warn' | 'good' | 'plain' | 'early' | 'done' | 'ready' | 'failed' | 'building';
+interface Item { tone: ItemTone; tag: string; name: string; detail: string; n: number }
+interface ClientView { client: string; light: 'red' | 'amber' | 'green'; focus: string; sending: number; finishing: number; full: { ok: boolean | null; text: string }; live: Item[]; next: Item[] }
+export interface ClientReportData { v: number; todo: { client: string; light: ClientView['light']; focus: string }[]; clients: ClientView[]; extra: string[] }
+
+export const isClientReportData = (d: any): d is ClientReportData => !!d && d.v === 1 && Array.isArray(d.clients);
+
+const DOT = { red: 'bad', amber: 'warn', green: 'good' } as const;
+const LIGHT_WORD = { red: 'Needs you', amber: 'Watch', green: 'On track' } as const;
+const PILL: Record<ItemTone, 'bad' | 'warn' | 'good' | 'plain' | 'info' | 'accent'> = {
+  bad: 'bad', warn: 'warn', good: 'good', plain: 'plain', early: 'plain', done: 'info', ready: 'good', failed: 'bad', building: 'info',
+};
+const BAR = { red: 'border-l-dot-bad', amber: 'border-l-dot-warn', green: 'border-l-dot-good' } as const;
+
+function Row({ it }: { it: Item }) {
+  return (
+    <li className="flex items-start gap-3 py-2">
+      <span className="w-[118px] shrink-0 pt-0.5"><Pill tone={PILL[it.tone]}>{it.tag}</Pill></span>
+      <span className="min-w-0 flex-1">
+        <span className="font-medium text-fg">{it.name}</span>
+        {it.n > 1 && <span className="ml-1.5 text-xs font-semibold text-muted">×{it.n}</span>}
+        {it.detail && <span className="block text-sm text-muted">{it.detail}</span>}
+      </span>
+    </li>
+  );
+}
+
+function Group({ title, items }: { title: string; items: Item[] }) {
+  if (!items.length) return null;
+  return (
+    <div className="mt-4">
+      <div className="text-xs font-semibold uppercase tracking-wide text-muted">{title}</div>
+      <ul className="mt-1 divide-y divide-line">{items.map((it, i) => <Row key={i} it={it} />)}</ul>
+    </div>
+  );
+}
+
+function ClientCard({ c }: { c: ClientView }) {
+  return (
+    <Card className={cx('border-l-4', BAR[c.light])}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <StatusDot tone={DOT[c.light]} className="h-2.5 w-2.5" />
+        <div className="text-[17px] font-bold leading-tight">{c.client}</div>
+        <span className="text-xs font-semibold text-muted">{LIGHT_WORD[c.light]}</span>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Pill tone={c.sending ? 'good' : 'bad'}>Sending {c.sending}</Pill>
+        {c.finishing > 0 && <Pill tone="info">Finishing {c.finishing}</Pill>}
+        <Pill tone={c.full.ok === true ? 'good' : c.full.ok === false ? (c.sending ? 'warn' : 'bad') : 'plain'} icon={c.full.ok === true ? 'check' : undefined}>{c.full.text}</Pill>
+      </div>
+      {c.focus && (
+        <div className={cx('mt-4 flex items-start gap-2.5 rounded-xl px-4 py-3 text-[15px] font-semibold leading-snug',
+          c.light === 'red' ? 'bg-bad-soft text-bad' : c.light === 'amber' ? 'bg-warn-soft text-warn' : 'bg-accent-soft text-accent-ink')}>
+          <span aria-hidden="true">👉</span><span className="min-w-0">{c.focus}</span>
+        </div>
+      )}
+      <Group title="Live" items={c.live} />
+      <Group title="Next up" items={c.next} />
+      {!c.live.length && !c.next.length && <div className="mt-3 text-sm text-muted">No live or planned campaigns.</div>}
+    </Card>
+  );
+}
+
+export function ClientReportView({ d }: { d: ClientReportData }) {
+  return (
+    <div className="space-y-4">
+      <Card>
+        <div className="font-semibold">Do first</div>
+        {!d.todo.length
+          ? <div className="mt-2 flex items-center gap-2 text-[15px] text-good"><Icon name="check" size={16} />Nothing urgent: every client is sending at full volume and on pace.</div>
+          : (
+            <ol className="mt-3 space-y-2.5">
+              {d.todo.map((t, i) => (
+                <li key={i} className="flex items-start gap-3 text-[15px] leading-snug">
+                  <span className={cx('tabular mt-px grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-bold text-white',
+                    t.light === 'red' ? 'bg-dot-bad' : t.light === 'amber' ? 'bg-dot-warn' : 'bg-dot-good')}>{i + 1}</span>
+                  <span className="min-w-0"><span className="font-semibold text-fg">{t.client}:</span> <span className="text-fg-2">{t.focus}</span></span>
+                </li>
+              ))}
+            </ol>
+          )}
+      </Card>
+      {d.clients.map((c) => <ClientCard key={c.client} c={c} />)}
+      {d.extra.length > 0 && (
+        <Card>
+          <div className="flex items-center gap-2 font-semibold"><Pill tone="warn">Check in Airtable</Pill></div>
+          <ul className="mt-2 space-y-1.5">{d.extra.map((x, i) => <li key={i} className="text-sm text-fg-2">{x}</li>)}</ul>
+        </Card>
+      )}
+    </div>
+  );
+}

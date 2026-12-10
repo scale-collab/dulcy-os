@@ -12,7 +12,13 @@ import { saveReport } from '../hq/reports.js';
 import { numberEmoji, shortClient } from './ada.js';
 
 export type Light = '🔴' | '🟡' | '🟢';
-export interface ClientBlock { client: string; light: Light; lines: string[]; focus: string }
+/** One campaign line for HQ's colored view (Alex 2026-12-10: "visually pleasing … like Campaigns … look at it and know what I need to do"). */
+export interface ViewItem { tone: 'bad' | 'warn' | 'good' | 'plain' | 'early' | 'done' | 'ready' | 'failed' | 'building'; tag: string; name: string; detail: string; n: number }
+export interface ClientView {
+  client: string; light: 'red' | 'amber' | 'green'; focus: string; sending: number; finishing: number;
+  full: { ok: boolean | null; text: string }; live: ViewItem[]; next: ViewItem[];
+}
+export interface ClientBlock { client: string; light: Light; lines: string[]; focus: string; view: ClientView }
 const FINISHING = 0.95;
 const pct = (x: number) => `${Number.isInteger(x) ? x : x.toFixed(1)}%`;
 const md = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : d);
@@ -76,6 +82,10 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   const spare = sending.filter((r) => r.launchBy.now);
   const known = sending.filter((r) => r.launchBy.date);
   const nextDay = known.filter((r) => !r.launchBy.now).map((r) => r.launchBy.date!).sort()[0];
+  const fullView: ClientView['full'] = !sending.length ? { ok: false, text: 'Nothing sending new leads' }
+    : spare.length ? { ok: false, text: `Inboxes have spare room since ${md(spare.map((r) => r.launchBy.date!).sort()[0])}` }
+      : known.length ? { ok: true, text: nextDay ? `Full until about ${md(nextDay)}` : 'Full volume' }
+        : { ok: null, text: 'Volume UNKNOWN' };
   const full = !sending.length ? '❌ nothing sending new leads'
     : spare.length ? `❌ inboxes have spare room since ${md(spare.map((r) => r.launchBy.date!).sort()[0])}`
       : known.length ? `✅${nextDay ? ` until about ${md(nextDay)}` : ''}`
@@ -118,14 +128,43 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   section('Approved, ready to launch', once(ready.map((b) => ({ name: nm(b.r), note: '' }))));
   section('Launch failed', once(failed.map((b) => ({ name: nm(b.r), note: b.s.where }))));
   section('Being built', once(inWork.map((b) => ({ name: nm(b.r), note: b.s.where }))));
-  return { client, light, lines, focus };
+  const item = (tone: ViewItem['tone'], tag: string, name: string, detail: string, n = 1): ViewItem => ({ tone, tag, name, detail, n });
+  const group = (tone: ViewItem['tone'], tag: string, items: { name: string; note: string }[]) => {
+    const m = new Map<string, ViewItem>();
+    for (const x of items) { const k = `${x.name}|${x.note}`; const e = m.get(k); if (e) e.n++; else m.set(k, item(tone, tag, x.name, x.note)); }
+    return [...m.values()];
+  };
+  const view: ClientView = {
+    client, light: light === '🔴' ? 'red' : light === '🟡' ? 'amber' : 'green', focus, sending: sending.length, finishing: finishing.length, full: fullView,
+    live: [
+      ...bounce.map((r) => item('bad', 'High bounce', nm(r), `${pct(r.bounce)} bounce`)),
+      ...look.map((r) => item('warn', 'Needs a look', nm(r), rate(r))),
+      ...well.map((r) => item('good', 'Doing well', nm(r), rate(r))),
+      ...pace.map((r) => item('plain', 'On pace', nm(r), rate(r))),
+      ...(early.length > 3 ? [item('early', 'Too early', `${early.length} campaigns`, 'under 500 sent each', 1)] : early.map((r) => item('early', 'Too early', nm(r), `${num(r.sent)} sent`))),
+      ...finishing.map((r) => item('done', 'Finishing', nm(r), `${r.interested} interested · ${r.booked} booked${r.bounce > 4 ? ` · ${pct(r.bounce)} bounce` : ''}`)),
+    ],
+    next: [
+      ...group('failed', 'Launch failed', failed.map((b) => ({ name: nm(b.r), note: b.s.where }))),
+      ...group('ready', 'Ready', ready.map((b) => ({ name: nm(b.r), note: 'approved' }))),
+      ...group('building', 'Being built', inWork.map((b) => ({ name: nm(b.r), note: b.s.where }))),
+    ],
+  };
+  return { client, light, lines, focus, view };
 }
 
 /** The whole report (Slack mrkdwn): the to-do first (1️⃣ 2️⃣ …), then one short block per client, red first. Pure. */
+const ORDER: Record<Light, number> = { '🔴': 0, '🟡': 1, '🟢': 2 };
+/** Red first, then amber, then green; by name inside. Pure. */
+export const sortBlocks = (blocks: ClientBlock[]) => [...blocks].sort((a, b) => ORDER[a.light] - ORDER[b.light] || a.client.localeCompare(b.client));
+/** What HQ draws (hq_reports.data): the to-do, one card per client (red first) and the Airtable checks. Pure. */
+export function clientReportData(blocks: ClientBlock[], extra: string[] = []) {
+  const clients = sortBlocks(blocks).map((b) => b.view);
+  return { v: 1, todo: clients.filter((c) => c.focus).map((c) => ({ client: c.client, light: c.light, focus: c.focus })), clients, extra };
+}
 export function writeClientReport(blocks: ClientBlock[], now: Date, extra: string[] = []): string {
   const day = now.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'short', day: 'numeric' });
-  const order: Record<Light, number> = { '🔴': 0, '🟡': 1, '🟢': 2 };
-  const sorted = [...blocks].sort((a, b) => order[a.light] - order[b.light] || a.client.localeCompare(b.client));
+  const sorted = sortBlocks(blocks);
   const out = [`*Atlas: client report, ${day}*`, ''];
   const todo = sorted.filter((b) => b.focus);
   out.push('*Do first*');
@@ -158,7 +197,7 @@ export async function atlasClientReport(db: Db, at: Pick<AirtableClient, 'list'>
   const lines = text.split('\n');
   await saveReport(db, {
     agent: 'Atlas', kind: 'client_report', title: lines[0].replace(/\*/g, ''), body: lines.slice(1).join('\n'),
-    summary: lines.slice(1, 4).join(' ').replace(/\*/g, '').slice(0, 180), dryRun: opts.dryRun, jobId: opts.jobId,
+    summary: lines.slice(1, 4).join(' ').replace(/\*/g, '').slice(0, 180), data: clientReportData(blocks, extra), dryRun: opts.dryRun, jobId: opts.jobId,
     dedupeKey: `atlas-clients:${opts.jobId ?? now.toISOString().slice(0, 10)}`,
   });
   return text;
