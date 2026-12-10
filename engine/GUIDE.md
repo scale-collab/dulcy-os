@@ -3003,3 +3003,7 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - Ada's brief on Today shows whole, with no "Open full".
 - "In the bank" counts only bank accounts. Credit cards (Xero type CREDITCARD, or names like AMEX/card) are left out; they show on Ledger's cards line.
 - "Watch" campaigns have an amber dot.
+
+## "Do it now": simple asks need no card (2026-12-10)
+- Ask any agent in chat for one exact, simple change, e.g. "add sydneyevan.com to MJJ's do-not-contact list" or "fix this lead's phone". It does it right away and says "Done". It runs within a minute; a record stays in Decisions.
+- Still a card: lead lists, campaigns, copy, offers, plans, anything the agent suggested, sends, launches, pauses, deletes, money, engine jobs, Google Chat posts, more than 5 changes or more than 50 rows. If your ask is one of these, the agent makes the card and tells you why.
