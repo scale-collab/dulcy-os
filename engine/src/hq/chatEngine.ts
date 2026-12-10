@@ -15,6 +15,10 @@ import type { Config } from '../config.js';
 import { SECRET_FIELD } from './chatLookup.js';
 
 const OWNER_KINDS = ['ledger.', 'sienna.'];
+/** AI usage counts (ai_usage, chat usage): numbers, not secrets, so "token" in the name does not hide them (Alex 2026-12-10). */
+const COUNT_COL = /^(input|output|cache_read|cache_write|cache_read_input|cache_creation_input)_tokens$/i;
+/** Is this column or key hidden from the agent? Pure. */
+export const hiddenCol = (k: string) => SECRET_FIELD.test(k) && !COUNT_COL.test(k);
 const ownerKind = (k: unknown) => OWNER_KINDS.some((p) => String(k ?? '').startsWith(p));
 
 // ---------- scrubbing ----------
@@ -43,7 +47,7 @@ export function scrubDeep(v: unknown, depth = 0, max = 800): unknown {
   if (depth >= 5) return '…';
   if (Array.isArray(v)) return [...v.slice(0, 20).map((x) => scrubDeep(x, depth + 1, max)), ...(v.length > 20 ? [`…${v.length - 20} more`] : [])];
   const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 60)) out[k] = SECRET_FIELD.test(k) ? '[hidden]' : scrubDeep(x, depth + 1, max);
+  for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 60)) out[k] = hiddenCol(k) ? '[hidden]' : scrubDeep(x, depth + 1, max);
   return out;
 }
 
@@ -174,7 +178,7 @@ export async function engineSql(db: Db, who: Who, input: { query?: unknown; limi
     await c.query(`SET LOCAL statement_timeout = '5s'`);
     const r = await c.query(`SELECT * FROM (${q}) AS q LIMIT ${limit + 1}`);
     const cols = r.fields.map((f) => f.name);
-    const rows = r.rows.slice(0, limit).map((row) => Object.fromEntries(cols.map((k) => [k, SECRET_FIELD.test(k) ? '[hidden]' : scrubDeep(row[k], 1, 400)])));
+    const rows = r.rows.slice(0, limit).map((row) => Object.fromEntries(cols.map((k) => [k, hiddenCol(k) ? '[hidden]' : scrubDeep(row[k], 1, 400)])));
     let out = rows; let cut = false;
     while (out.length > 1 && JSON.stringify(out).length > 10_000) { out = out.slice(0, -1); cut = true; }
     return { source: 'Engine database (read only)', note: `${out.length} rows${r.rows.length > limit || cut ? ' (more exist)' : ''}`, data: { columns: cols, rows: out, more: r.rows.length > limit || cut } };
