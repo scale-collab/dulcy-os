@@ -60,7 +60,7 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
         </p>
         <fieldset>
           <legend className="text-sm font-medium text-fg">When it goes live</legend>
-          <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <div className="mt-2 grid grid-cols-1 gap-1.5">
             {opts.map(([k, l]) => (
               <label key={k} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-sunken px-3 text-sm text-fg">
                 <input type="radio" name={`vis-${id}`} className="h-5 w-5 accent-[var(--accent)]" checked={vis === k} onChange={() => setVis(k)} />{l}
@@ -71,7 +71,7 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
         {vis === 'schedule' && (
           <label className="block text-sm text-fg-2">Goes live at (New York time)<input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className={cx(field, 'mt-1')} /></label>
         )}
-        <p className="text-xs text-muted">{vis === 'public' ? 'It goes public on YouTube as soon as your Mac uploads it (next :23 past the hour, 9 AM-9 PM ET).' : vis === 'schedule' ? 'Uploaded as scheduled: YouTube makes it public at that time. At least 3 hours from now.' : 'Only you can see it until you change it in YouTube Studio.'}</p>
+        <p className="text-xs text-muted">{vis === 'public' ? 'It goes public on YouTube as soon as your Mac uploads it (within a minute, 8 AM-10 PM ET).' : vis === 'schedule' ? 'Uploaded as scheduled: YouTube makes it public at that time. At least 3 hours from now.' : 'Only you can see it until you change it in YouTube Studio.'}</p>
         {error && <ErrorBox error={error} />}
         <div className="flex flex-wrap gap-2">
           <Button tone="primary" icon="check" disabled={busy || !ready || (vis === 'schedule' && !at)} onClick={() => void go(vis === 'schedule' ? { visibility: vis, when: at } : { visibility: vis })}>

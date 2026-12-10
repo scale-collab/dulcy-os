@@ -378,9 +378,9 @@ export function nextStep(v: Video, clips: Clip[]): NextStep | null {
   if (!v.thumbnailUrl) return { title: 'Make the thumbnail', who: 'Sienna', ...BUTTON('Generate thumbnail', 'Generate Thumbnail'), detail: '' };
   if (!thumbnailApproved) return { title: 'Approve the thumbnail', who: 'Alex', how: 'manual', automation: 'HQ: Approve thumbnail (Thumbnail Status → Approved), or Request changes → n8n [Content OS] Revise Thumbnail', detail: '' };
   if (!v.youtubeTitle || !v.hasYoutubeDescription) return { title: 'Prepare the YouTube title and description', who: 'Sienna', ...BUTTON('Prepare YouTube details', 'Prepare YouTube Details'), detail: '' };
-  if (!v.youtubeUrl && /^queued:/i.test(v.youtubeUpload)) return { title: 'Waiting for your Mac to upload it to YouTube', who: 'Sienna', how: 'manual', automation: 'Mac uploader (agents/mac-youtube-uploader.md): :23 past the hour, 9 AM-9 PM ET', detail: '' };
+  if (!v.youtubeUrl && /^queued:/i.test(v.youtubeUpload)) return { title: 'Waiting for your Mac to upload it to YouTube', who: 'Sienna', how: 'manual', automation: 'Mac uploader (agents/mac-youtube-uploader.md): checks every minute, 8 AM-10 PM ET', detail: '' };
   if (!v.youtubeUrl && /^uploading/i.test(v.youtubeUpload)) return { title: 'Uploading to YouTube from your Mac', who: 'Sienna', how: 'manual', automation: 'Mac uploader (agents/mac-youtube-uploader.md)', detail: '' };
-  if (!v.youtubeUrl) return { title: /^failed:/i.test(v.youtubeUpload) ? 'The YouTube upload failed: check it, then upload again' : 'Review and upload to YouTube', who: 'Alex', how: 'manual', automation: 'HQ: Upload to YouTube (your Mac uploads it), or save the YouTube link by hand', detail: /^failed:/i.test(v.youtubeUpload) ? v.youtubeUpload.slice(0, 300) : '' };
+  if (!v.youtubeUrl) return { title: /^failed:/i.test(v.youtubeUpload) ? 'The YouTube upload failed: check it, then upload again' : 'Review and upload to YouTube', who: 'Alex', how: 'manual', automation: 'HQ: Upload to YouTube (your Mac uploads it), or save the YouTube link by hand', detail: /^failed:/i.test(v.youtubeUpload) ? uploadFailText(v.youtubeUpload) : '' };
   if (!v.finalAssetId) return { title: 'Sync the final video', who: 'Sienna', ...FIELD('Sync Frame.io', 'Frame.io Sync'), detail: '' };
   }
   if (shortBlocked) return { title: 'Check the short-clips job', who: 'Riley', how: 'manual', automation: 'The short-clips job needs a check or belongs to another final video; do not submit another', detail: v.shortJobState };
@@ -621,9 +621,9 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   // queues it (YouTube Upload (Mac)); his Mac uploads it in YouTube Studio and saves the link. Pasting the link by hand still works.
   const up = v.youtubeUpload;
   const ytText = /^queued:/i.test(up)
-    ? `Queued (${up.replace(/^queued:/i, '').replace(/^schedule:(.+)$/i, (_m, iso: string) => `scheduled for ${etWhen(iso)}`)}). Your Mac uploads it at the next :23 past the hour, 9 AM-9 PM ET, and saves the YouTube link here. The Mac must be on and awake.`
+    ? `Queued (${up.replace(/^queued:/i, '').replace(/^schedule:(.+)$/i, (_m, iso: string) => `scheduled for ${etWhen(iso)}`)}). Your Mac starts the upload within a minute (8 AM-10 PM ET) and saves the YouTube link here. The Mac must be on and awake.`
     : /^uploading/i.test(up) ? 'Your Mac is uploading it to YouTube now. The link appears here when it is done (a long video can take up to an hour). If this stays for more than 3 hours, check YouTube Studio and paste the link.'
-      : /^failed:/i.test(up) ? `The upload failed: ${up.replace(/^failed:\s*/i, '').slice(0, 300)}${/may have uploaded/i.test(up) ? '' : ' Fix it, then press "Upload to YouTube" again.'}`
+      : /^failed:/i.test(up) ? uploadFailText(up)
         : `${v.status === 'Scheduled' ? 'Marked "Scheduled" but no YouTube link is saved. ' : ''}Check the title, description, thumbnail and video below, then press "Upload to YouTube": your Mac opens YouTube Studio on the right channel and uploads it. Or upload it yourself and paste the link.`;
   const ytButtons: StepButton[] = /^queued:/i.test(up) ? [run('youtubeUploadCancel', 'Cancel the upload')]
     : /^uploading/i.test(up) ? [{ kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url')]
@@ -1018,3 +1018,13 @@ export async function contentSummary(at: Pick<HqAirtable, 'list'>, db: Db, baseI
   const v = buildContent(await cachedContent(at, db), baseId);
   return { counts: v.counts, friday: { date: v.friday.date, channels: v.friday.channels.map((c) => ({ key: c.key, label: c.label, ready: c.ready, approved: c.approved, target: c.target })) } };
 }
+
+/** A failed Mac upload in plain words (Alex 2026-12-09: the raw error with file paths was hard to read). Pure. */
+export function uploadFailText(up: string): string {
+  const raw = up.replace(/^failed:\s*/i, '');
+  if (/Draft in YouTube Studio/i.test(raw)) return 'It reached YouTube but was left as a Draft. Open YouTube Studio → Content, open the draft, set the schedule and press Schedule, then save the YouTube link here.';
+  if (/sips|-thumb\b/i.test(raw)) return 'Your Mac could not read the thumbnail file (fixed on Dec 9). Press "Upload again".';
+  if (/may have uploaded/i.test(raw)) return `It may already be on YouTube: check YouTube Studio → Content before you upload again. (${raw.replace(/^.*?check YouTube Studio:?\s*/i, '').replace(/\/Users\/\S+/g, '…').slice(0, 160)})`;
+  return `The upload failed: ${raw.replace(/\/Users\/\S+/g, '…').slice(0, 160)} Fix it, then press "Upload again".`;
+}
+
