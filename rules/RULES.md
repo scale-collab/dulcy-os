@@ -1008,3 +1008,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: Cancelling a domain closes its replace-domain rows (Alex)
 - **Rule:** A Spam Remediation Queue row still "Pending Review" for a domain whose Purchase Status is Cancelled is set to Rejected automatically (in the account-health run, with the inbox clean-up). A domain we own (e.g. dulcyrevenue.com) is never touched.
 - **Why:** Alex: "we deleted them already no? so why is that still there". 113 rows stayed open after the .info domains were cancelled; 111 closed by hand on 2026-12-10 with Alex's OK, 2 on dulcyrevenue.com left open.
+
+### 2026-12-10: Lists are one item per line, for every agent (Alex: "the last time I'll say it")
+- **Rule:** Any message from any agent (HQ chat, cards, Slack) that names two or more campaigns, clients, cards, names or steps shows them as a label line ("Waiting on them:"), then one item per line, then the question on its own line. Short campaign names (no "[CLIENT]" prefix, no quotes). Never a list inside one paragraph.
+- **Why:** Alex 2026-12-10, on a chat message listing 5 GMG campaigns in one sentence: "everytime we do this its so hard to read as one big paragraph". In every agent's chat instructions (hq/chat.ts) and in the fixed messages (Slack change requests, "matches several clients").

@@ -19,6 +19,7 @@
 //      when the campaign is not clear, which ones it could be (nothing written).
 // Never touches a campaign already in EmailBison. One message is handled once (slackWatch's claim). ATLAS_SLACK_CHANGES=off
 // turns it off.
+import { shortCampaign } from '../agents/ada.js';
 import { z } from 'zod';
 import type { HqAirtable } from './decisions.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
@@ -63,7 +64,8 @@ export function changeMessage(x: { client: string; who: string; picked: WaitingC
   const asked = x.out.notes.split('\n').filter(Boolean).map((l) => `> ${l}`).join('\n');
   if (!x.picked) {
     return [`**${x.who}** (${x.client}) asked for changes in Slack, but I can't tell which campaign, so I changed nothing:`, asked,
-      `Waiting on them: ${x.list.map((c) => `"${c.name}"`).join(', ')}. Tell me which one and I'll mark it Changes Requested (that stops the 48-hour auto-approve).`].join('\n\n');
+      `Waiting on them:\n${x.list.map((c) => `- ${shortCampaign(c.name, 90)}`).join('\n')}`,
+      'Tell me which one and I\'ll mark it Changes Requested (that stops the 48-hour auto-approve).'].join('\n\n');
   }
   const back = WAITING_ON_CLIENT.includes(x.picked.stage) ? '' : ` It was already ${x.picked.stage} but not in EmailBison, so it goes back to review instead of being built with the old copy.`;
   return [`**${x.who}** (${x.client}) asked for changes in Slack, so I marked **"${x.picked.name}"** as Changes Requested (${x.out.area}), the same as the portal's Request changes. The 48-hour auto-approve can't fire now.${back}`,
