@@ -824,6 +824,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ## Captions case, clip layout, AI Producer scripts (Alex, 2026-12-07)
 - **Captions:** long-form Raw = sentence case; Shorts/Reels/clips = ALL CAPS, 1-3 words. Alex: "whatever is best for the video". Why: sentence case is easier to read over a whole video; short caps bursts read at a glance and match his approved clips.
 - **Split-screen clips:** ~~Alex's face on top, the screen below~~ replaced 2026-12-10, see "Clip layout follows what is on screen".
+- **[2026-12-10] Clip count follows the video (Alex):** "4 to 6 clips is ideally what we try to aim for. Alex Woung Raw, maybe a little bit less... there's no way you're really getting 6 clips out of a 5-minute video." About one clip per 1.5-2 minutes of video, up to 6; Raw a bit fewer; never pad with a weak clip. Why: "I don't want shitty clips going out."
 - **Sienna may clone AI Producer's editing kit and run its helper scripts** (Alex: "yes, add the permission for siennas ai producer scripts"). Only those two commands are allowed in `.claude/settings.json`. Why: the Main test had no pop-ups because the scripts were refused.
 
 ### An approved card must actually run, or say plainly that it did not (Alex, 2026-12-07)
