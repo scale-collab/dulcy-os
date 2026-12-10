@@ -23,7 +23,7 @@ Seen (3 YouTube auto-frames each):
 - **HkRoTybwGiY (Raw):** one view of Alex outdoors, small clip-on mic, a hook card (white box, black caps: "HOW I WON OUR FIRST CLIENT IN A NEW NICHE"), captions ALL CAPS white bold, 1-3 words, middle.
 
 Rules in force (`editing-style.md`, these win over what the frames show):
-- One Alex on screen; never the same face twice. Raw clips never split. Main clips split only while a real screen is shown (**face on top, screen below**, Alex 2026-12-07).
+- One Alex on screen; never the same face twice. Layout (Alex 2026-12-10, replaces "face on top" of 2026-12-07): split view while Alex shows his screen or walks through something (a campaign, a tool, a document, a whiteboard); either order is fine (face on top or screen on top). Just talking = his face only, full frame. Talking with someone else = standard clipping: both people, or follow whoever is speaking. Never the same face twice.
 - Opens at the start of a sentence with the point in the first 2 s; one point; ends on a complete thought. 20-60 s (Main), 30-90 s (Raw).
 - Hook card optional: at most 8 words, his own words from the first 5 s.
 - Captions correct; keyword highlight off; emoji off; captions ALL CAPS, 1-3 words (Alex 2026-12-07: clips use caps; long-form Raw uses sentence case).

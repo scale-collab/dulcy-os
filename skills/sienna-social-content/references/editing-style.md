@@ -21,7 +21,7 @@ Written 2026-11-25 from: 11 OpusClip clips checked (transcript, tracks, sampled 
 
 ### B. Main channel, Shorts / Reels cut from long-form (9:16)
 - **Layout (default):** single speaker, "Fill", one face, centred, top of head not cropped.
-- **Split-screen:** only while Alex shows a screen. **His face goes on top and the screen below** (Alex 2026-12-07: "i like my face on top and scereen below"). Split for those seconds only, then back to a single face. Both halves must show different things.
+- **Layout (Alex 2026-12-10, replaces "face on top" of 2026-12-07): split view while Alex shows his screen or walks through something (a campaign, a tool, a document, a whiteboard); either order is fine (face on top or screen on top). Just talking = his face only, full frame. Talking with someone else = standard clipping: both people, or follow whoever is speaking. Never the same face twice.**
 - **Captions:** current look (white bold, black outline, 1-3 words, uppercase). Alex approved 20 clips with it. Place captions in the lower-middle band, never over his eyes or over screen text he is pointing at. Keyword highlight off, or one brand colour (open question 4). Emoji off.
 - **Length:** 20-60 s. Up to 75 s only if every second is the lesson. The approved clips ran 19-69 s.
 - **Hook (first 2 s):** Alex says the point or the problem. The clip starts at the start of a sentence. Never open with "So", "Now", "Most of you when it comes to…", "If you don't know who I am…", or mid-sentence. Gp5pYm4hfw opens "more often than not lately…", which fails this rule.
@@ -60,8 +60,8 @@ The only templates today are "Preset template 1" (default, caption animation "po
 
 1. F: In every frame, is there exactly one image of Alex's face?
 2. F: Is there no frame where the same camera shot appears twice (top and bottom)?
-3. F (Raw only): Is every frame a single full-screen face with no split and no screen recording?
-4. F (Main): If a split appears, is the top a screen and the bottom Alex, and is it only during a demo?
+3. F: When he is only talking, is it a single full-frame face (no split)?
+4. F: Does the layout match what is on screen: split (either order) only while he shows a screen or walks through something, his face alone while he just talks, both people or the speaker in a conversation?
 5. F: Is the top of Alex's head and his chin inside the frame?
 6. F: Is the text box away from his face, and does it never sit on a second face?
 7. F: Is the last frame Alex (no QR card, no logo card, no black)?
