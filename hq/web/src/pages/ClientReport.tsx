@@ -1,11 +1,11 @@
 // Atlas's client report, drawn in color (Alex 2026-12-10: "make it visually pleasing like … campaigns, the colors and
 // the text … I just want to be able to look at it and know what I need to do"). Reads hq_reports.data from
 // engine/src/agents/atlasDaily.ts clientReportData: the to-do first, then one card per client, red first.
-import { Card, cx, go, Icon, Pill, StatusDot } from '../ui';
+import { Avatar, Card, cx, go, Icon, Pill, StatusDot } from '../ui';
 
 type ItemTone = 'bad' | 'warn' | 'good' | 'plain' | 'early' | 'done' | 'ready' | 'failed' | 'building';
 interface Item { tone: ItemTone; tag: string; name: string; detail: string; n: number; sub?: string; id?: string }
-interface ClientView { client: string; light: 'red' | 'amber' | 'green'; focus: string; sending: number; finishing: number; full: { ok: boolean | null; text: string }; live: Item[]; next: Item[] }
+interface ClientView { client: string; light: 'red' | 'amber' | 'green'; focus: string; sending: number; finishing: number; full: { ok: boolean | null; text: string }; live: Item[]; next: Item[]; thoughts?: string[] }
 export interface ClientReportData { v: number; todo: { client: string; light: ClientView['light']; focus: string }[]; clients: ClientView[]; extra: string[] }
 
 export const isClientReportData = (d: any): d is ClientReportData => !!d && d.v === 1 && Array.isArray(d.clients);
@@ -64,6 +64,13 @@ function ClientCard({ c, n }: { c: ClientView; n: number }) {
         {c.finishing > 0 && <Pill tone="info">Finishing {c.finishing}</Pill>}
         <Pill tone={c.full.ok === true ? 'good' : c.full.ok === false ? (c.sending ? 'warn' : 'bad') : 'plain'} icon={c.full.ok === true ? 'check' : undefined}>{c.full.text}</Pill>
       </div>
+      {/* "Atlas thinks" (Alex 2026-12-10): a client success manager's notes, under the pills and above Live / Next up. */}
+      {!!c.thoughts?.length && (
+        <div className="mt-4 rounded-lg bg-sunken/60 px-3 py-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted"><Avatar name="Atlas" size="xs" round />Atlas thinks</div>
+          <ul className="mt-1.5 space-y-1">{c.thoughts.map((t, i) => <li key={i} className="flex gap-2 text-sm leading-snug text-fg-2"><span className="text-faint">•</span><span className="min-w-0">{t}</span></li>)}</ul>
+        </div>
+      )}
       {/* The action is in "Do first" above, not repeated here (Alex 2026-12-10, "not too much"); the number by the name points to it. */}
       <Group title="Live" items={c.live} />
       <Group title="Next up" items={c.next} />

@@ -250,7 +250,9 @@ export function needsFor(c: CampaignFacts, steps: Step[], ctx: NeedCtx): NeedLin
   const g = groupOf(c.status);
   const out: NeedLine[] = [];
   if (g === 'done') return out;
-  if (g === 'live' && c.bounce > L.pause) out.push({ kind: 'pause', agent: 'Atlas', text: `Bounce ${pct(c.bounce)}: pause and investigate${c.skipBouncePause ? ' (Skip Bounce Pause is on)' : ''}.` });
+  if (g === 'live' && c.bounce > L.pause) out.push({ kind: 'pause', agent: 'Atlas', text: c.skipBouncePause
+    ? `Bounce ${pct(c.bounce)} and Skip Bounce Pause is on: it will not pause itself, check it.`
+    : `Bounce ${pct(c.bounce)}: it pauses itself (Skip Bounce Pause is off), check the list.` });
   const bad = steps.find((x) => x.state === 'bad' && x.key !== 'next');
   if (bad) {
     const msg = (bad.key === 'list' ? '' : c.workflowError || c.engineMessage).replace(/\s+/g, ' ').slice(0, 140);
@@ -310,6 +312,8 @@ export interface CampaignRow {
   started: string; ended: string;
   /** 2026-11-29 (the old Campaign Center's columns): the Bounced count (null = empty) and each rate with its Good / Bad pill (campaignKpi.ts). */
   bounced: number | null; kpi: CampaignKpis;
+  /** Skip Bounce Pause: on = it will NOT pause itself over 4% (Alex 2026-12-10: the others pause themselves). */
+  skipBouncePause?: boolean;
   /** One clear status per row (campaignStatus.phaseOf) and "launch next campaign by" (null date = UNKNOWN, see launchBy.unknown). */
   phase: Phase; phaseLabel: string; launchBy: LaunchBy;
 }
@@ -407,7 +411,7 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
       // Round 9: a built campaign (Ready to launch) sits under "Launch ready" whatever its old stage says.
       section: phase === 'ready' && group === 'building' ? 'launch' : sectionOf(group, c.stage), test: isTest(c.name),
       started: c.startedAt || c.launchDate, ended: group === 'done' ? endedAt(c) : '',
-      bounced: c.bounced, kpi: campaignKpis(c),
+      bounced: c.bounced, kpi: campaignKpis(c), skipBouncePause: c.skipBouncePause,
       phase, phaseLabel: PHASE_LABEL[phase], launchBy,
     };
   });
