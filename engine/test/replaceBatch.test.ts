@@ -106,12 +106,19 @@ test('syncCancelledInboxes: inboxes on a cancelled domain become Status Cancelle
     { id: 'recA3', fields: { [EA.email]: 'c@live.com', [EA.status]: 'Healthy' } },
   ];
   const domains = [{ id: 'recD1', fields: { [DM.name]: 'gone.info', [DM.purchaseStatus]: 'Cancelled' } }];
-  const at: any = { list: async (t: string) => t === DOMAINS ? domains : t === ACCOUNTS ? accounts : [], update: async (_t: string, id: string, f: Record<string, unknown>) => { Object.assign(accounts.find((a) => a.id === id)!.fields, f); } };
+  const queue = [
+    { id: 'recQ1', fields: { [SQ.name]: 'Replace Domain — a@gone.info', [SQ.status]: 'Pending Review' } },
+    { id: 'recQ2', fields: { [SQ.name]: 'Replace Domain — c@live.com', [SQ.status]: 'Pending Review' } },
+  ];
+  const at: any = { list: async (t: string) => t === DOMAINS ? domains : t === ACCOUNTS ? accounts : t === QUEUE ? queue : [], update: async (t: string, id: string, f: Record<string, unknown>) => { Object.assign((t === QUEUE ? queue : accounts).find((a) => a.id === id)!.fields, f); } };
   const dry = await syncCancelledInboxes(at, { dryRun: true });
+  assert.deepEqual(dry.queueClosed, ['Replace Domain — a@gone.info']); assert.equal(queue[0].fields[SQ.status], 'Pending Review');
   assert.equal(dry.marked.length, 2); assert.equal(accounts[0].fields[EA.status], 'Spam', 'dry run writes nothing');
   const r = await syncCancelledInboxes(at);
   assert.deepEqual(r.marked, ['a@gone.info', 'b@gone.info']); assert.deepEqual(r.inCampaigns, ['a@gone.info']);
   assert.equal(accounts[0].fields[EA.status], 'Cancelled'); assert.equal(accounts[2].fields[EA.status], 'Healthy');
+  assert.equal(queue[0].fields[SQ.status], 'Rejected', 'the replace row of a cancelled domain is closed');
+  assert.equal(queue[1].fields[SQ.status], 'Pending Review', 'a domain we own is left alone');
 });
 
 // Alex 2026-12-06: lines name the client workspace; a domain in a workspace not sending is marked (not hidden), listed last; Alex decides.

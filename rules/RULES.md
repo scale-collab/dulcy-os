@@ -1004,3 +1004,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
   - **Purchases** = open "Approve Purchase" cards in Decisions, not the Spam Remediation Queue (the 113 there were cancelled .info domains, nothing to buy).
   - **Atlas's client report** runs with the brief: per active client (Dulcy included) the live campaigns, full volume yes/no (inboxes with spare room = no), how each campaign is doing, what is being built (list done? copy done? client OK?), one focus line, and a "Focus today" list at the top, red clients first. A live campaign of an inactive client is flagged under "Check in Airtable". On Today beside Campaigns, with "Open full" on both reports.
 - **Why:** Alex 2026-12-10: "+15 more… where do I click?", "Echo is a Josh thing", "39 active… this better be active campaigns", "I need Atlas's report too… client by client… are we sending at full volume? is the list done? is the copy done?"
+
+### 2026-12-10: Cancelling a domain closes its replace-domain rows (Alex)
+- **Rule:** A Spam Remediation Queue row still "Pending Review" for a domain whose Purchase Status is Cancelled is set to Rejected automatically (in the account-health run, with the inbox clean-up). A domain we own (e.g. dulcyrevenue.com) is never touched.
+- **Why:** Alex: "we deleted them already no? so why is that still there". 113 rows stayed open after the .info domains were cancelled; 111 closed by hand on 2026-12-10 with Alex's OK, 2 on dulcyrevenue.com left open.
