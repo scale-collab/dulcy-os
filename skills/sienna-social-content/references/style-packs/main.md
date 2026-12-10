@@ -59,3 +59,5 @@ Reference: his own past Main thumbnails, Frame.io Style References `MAIN-PAST-TH
 ## Alex's notes (newest first; add after every review, his words, dated)
 - 2026-12-07: "this was nicely edited by an editor" (OQEaW7qqcy0, chosen as the Main reference).
 - 2026-12-07: Main must have AI pop-ups and graphics ("yes it is supposed to"); no captions on Main ("main videos should not have it").
+
+- **2026-12-10:** Main thumbnails must not repeat. Each one rotates a format (big words, one app card, before/after, big number, face close-up, one object, versus), background and pose. Only Alex's look (glasses, gold chain) and the bold, clean quality stay the same.
