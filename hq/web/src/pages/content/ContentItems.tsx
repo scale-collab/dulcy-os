@@ -246,7 +246,15 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
         <Head title="All steps" icon="list" sub={`${nDone} of ${r.steps.length} done. Each step says where it happens; the buttons work right here.`} />
         <Card className="overflow-hidden p-0">
           <ol className="divide-y divide-line">
-            {r.steps.map((s, i) => <StepRow key={s.key} s={s} n={i + 1} buttons={(s.state !== 'done' || s.buttons.some((b) => b.run === 'unskipScript')) && s.buttons.length > 0 && !done ? <div className="mt-2 flex flex-wrap items-center gap-2">{s.buttons.map((b, k) => act(b, k, false))}</div> : null} />)}
+            {r.steps.map((s, i) => {
+              // A done step hides its buttons, except "Write a script anyway" and, on an approved thumbnail that is not
+              // on YouTube yet, "Open the thumbnail" + "Make a new one" (Alex, 2026-12-10: redo Main thumbnails at Post on YouTube).
+              const keep = s.state !== 'done' ? s.buttons
+                : s.buttons.some((b) => b.run === 'unskipScript') ? s.buttons
+                : s.key === 'thumbnail' && s.buttons.some((b) => b.run === 'thumbnail') ? s.buttons.filter((b) => b.kind === 'link' || b.run === 'thumbnail')
+                : [];
+              return <StepRow key={s.key} s={s} n={i + 1} buttons={keep.length > 0 && !done ? <div className="mt-2 flex flex-wrap items-center gap-2">{keep.map((b, k) => act(b, k, false))}</div> : null} />;
+            })}
           </ol>
         </Card>
       </section>
