@@ -50,11 +50,11 @@ test('content r5: each step\'s button is the HQ version of the Content Center bu
   assert.deepEqual(next({ ...base, [XF.editingRoute]: 'Manual Editor', [CF.stage]: 'Recorded' }), ['edit', 'byHand', ['syncFrame', 'routeOpus']], 'DaVinci route: by hand, then Sync Frame.io');
   const fin = { ...base, [XF.finalAssetUrl]: 'https://f.io/v', [CF.stage]: 'Editing' };
   assert.deepEqual(next(fin), ['thumbnail', 'hq', ['thumbnail']]);
-  assert.deepEqual(next({ ...fin, [XF.finalThumbnailUrl]: 'https://f.io/t', [XF.thumbnailStatus]: 'Needs Review' }), ['thumbnail', 'hq', ['thumbnailApprove', 'thumbnailRevise']]);
+  assert.deepEqual(next({ ...fin, [XF.finalThumbnailUrl]: 'https://f.io/t', [XF.thumbnailStatus]: 'Needs Review' }), ['thumbnail', 'hq', ['thumbnailApprove', 'thumbnailRevise', 'thumbnail']]);
   const thumbOk = { ...fin, [XF.finalThumbnailUrl]: 'https://f.io/t', [XF.thumbnailStatus]: 'Approved' };
   assert.deepEqual(next(thumbOk), ['details', 'hq', ['youtubeDetails']]);
   const details = { ...thumbOk, [CF.ytTitle]: 'T', [XF.youtubeDescription]: 'D' };
-  assert.deepEqual(next(details), ['youtube', 'hq', ['youtubeUpload', 'youtubeUrl']], 'review, then Upload to YouTube (2026-12-07)');
+  assert.deepEqual(next(details), ['youtube', 'hq', ['youtubeUpload', 'youtubeUrl', 'thumbnail']], 'review, then Upload to YouTube (2026-12-07)');
   assert.deepEqual(next({ ...details, [XF.youtubeUpload]: 'queued:public' }), ['youtube', 'sienna', ['youtubeUploadCancel']]);
   assert.deepEqual(next({ ...details, [XF.youtubeUpload]: 'uploading' }), ['youtube', 'sienna', ['youtubeUrl']]);
   const failed = steps({ ...details, [XF.youtubeUpload]: 'failed: BLOCKED login' }).find((x) => x.key === 'youtube')!;
