@@ -323,7 +323,7 @@ export async function contentScheduleTick(db: Db, cfg: Config): Promise<string> 
 /** The OpusClip render checked the way n8n checked it ("freshMedia"). Pure. */
 export function freshMedia(x: any, projectId: string, finalClipId: string, nonce: string): Snapshot['final'] {
   if (!x || String(x.id ?? '') !== `${projectId}.${finalClipId}` || (x.projectId && String(x.projectId) !== projectId)) throw new PermanentError('Wrong rendered clip.');
-  if (x.renderAsVideoFile?.pending !== false) throw new PermanentError('OpusClip has not finished rendering this copy yet. Try again in a few minutes.');
+  if (x.renderAsVideoFile?.pending !== false) throw new RetryableError('OpusClip has not finished rendering this copy yet. Try again in a few minutes.'); // 2026-12-10: a render in progress is a wait, not a hold
   const text = String(x.text ?? '').trim();
   if (!text) throw new PermanentError('OpusClip returned no transcript for this copy.');
   const url = String(x.uriForExport ?? '');

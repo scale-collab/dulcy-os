@@ -273,7 +273,8 @@ async function batchTries(db: Db, id: string, batch: string): Promise<number> {
 async function heldClips(db: Db, id: string): Promise<Set<string>> {
   const q = await db.query(`SELECT changes FROM hq_content_log WHERE record_id = $1 AND action = 'auto_clipHeld'`, [id]);
   const out = new Set<string>();
-  for (const row of q.rows ?? []) for (const c of (Array.isArray(row.changes) ? row.changes : JSON.parse(String(row.changes ?? '[]'))) as Change[]) if (c.field === 'clip') out.add(String(c.from));
+  // A clip held only because OpusClip had not rendered it yet is not held (2026-12-10: 46 passed clips were held for good that way).
+  for (const row of q.rows ?? []) for (const c of (Array.isArray(row.changes) ? row.changes : JSON.parse(String(row.changes ?? '[]'))) as Change[]) if (c.field === 'clip' && !/finished rendering/i.test(String(c.to))) out.add(String(c.from));
   return out;
 }
 export interface PostsDeps { at: AtFull; db: Db; cfg: Config; now?: number; fetchImpl?: typeof fetch }
@@ -306,28 +307,29 @@ export async function autopilotClipsAndPosts(d: PostsDeps, id: string): Promise<
       // 46 passed clips were never approved).
       const tries = await batchTries(d.db, id, r.shortProjectId);
       if (tries < MAX_APPROVE_TRIES) {
-        await log(d.db, 'auto_clipApproveTry', id, r.title, [{ field: 'try', from: tries, to: tries + 1 }, { field: 'batch', from: '', to: r.shortProjectId }]);
         if (!d.cfg.opusclipApiKey) return 'OPUSCLIP_API_KEY is not set: the clips cannot be checked';
         const { reviewClipEngine } = await import('./contentPosts.js');
         const rd = { at: d.at, cfg: d.cfg, by: AUTOPILOT, fetchImpl: d.fetchImpl };
-        let approved = 0, retry = 0;
+        let approved = 0, retry = 0, held = 0;
         // The same number every time: the channel's Clips Per Week (Requested Clip Count), best scores first.
         const room = Math.max(0, (r.requestedClipCount ?? 3) - v.approved.length);
         const pattern = clipPattern(await pastClips(d.at, r.channel, id).catch(() => []));
         for (const c of [...v.approve].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 10)) {
-          if (approved >= room) { await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: `not needed: ${r.requestedClipCount ?? 3} clips per video are approved` }]); continue; }
+          if (approved >= room) { held++; await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: `not needed: ${r.requestedClipCount ?? 3} clips per video are approved` }]); continue; }
           const fresh = await reviewClipEngine(rd, c.id, 'refresh');
           if (fresh.status === 503) { retry++; continue; } // OpusClip busy or still rendering: next tick tries again
-          if (fresh.status !== 200) { await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: fresh.error ?? 'refresh refused' }]); continue; }
+          if (fresh.status !== 200) { held++; await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: fresh.error ?? 'refresh refused' }]); continue; }
           const now = await d.at.get(CLIPS, c.id, [JF.clipTranscript, KL.caption, KL.hook]);
           const wrong = captionSpelling([JF.clipTranscript, KL.caption, KL.hook].map((f) => s(now?.fields[f])).join('\n'));
-          if (wrong.length) { await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: `spelling: ${wrong.join(', ')}` }]); continue; }
+          if (wrong.length) { held++; await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: `spelling: ${wrong.join(', ')}` }]); continue; }
           const misfit = patternMisfit({ transcript: s(now?.fields[JF.clipTranscript]), caption: s(now?.fields[KL.caption]) }, pattern);
-          if (misfit) { await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: `not like the clips posted before: ${misfit}` }]); continue; }
+          if (misfit) { held++; await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: `not like the clips posted before: ${misfit}` }]); continue; }
           const ok = await reviewClipEngine(rd, c.id, 'approve', fresh.finalClipId);
           if (ok.status === 200) { approved++; await log(d.db, 'auto_clip_approve', id, c.name, [{ field: 'Clip Status', from: 'Needs Review', to: 'Approved' }, { field: 'clip', from: c.id, to: fresh.finalClipId }]); }
-          else await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: ok.error ?? 'approve refused' }]);
+          else { held++; await log(d.db, 'auto_clipHeld', id, c.name, [{ field: 'clip', from: c.id, to: ok.error ?? 'approve refused' }]); }
         }
+        // A pass that only found clips still rendering is not a try (they get approved once OpusClip is done).
+        if (approved || held || !retry) await log(d.db, 'auto_clipApproveTry', id, r.title, [{ field: 'try', from: tries, to: tries + 1 }, { field: 'batch', from: '', to: r.shortProjectId }]);
         _resetContentCache();
         if (retry) return `approved ${approved} clip${approved === 1 ? '' : 's'}; ${retry} still rendering in OpusClip`;
         if (v.approve.length > 10) return `approved ${approved} clips; more next time`;

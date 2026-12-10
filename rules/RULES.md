@@ -1084,6 +1084,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: No "Sources:" line at the end of agent answers (Alex)
 - **Rule:** Agents don't end HQ chat answers with "Sources: ...". HQ already shows what they read as chips under the answer.
 - **Why:** Alex: "no need to say sources in the end of the message since it already says it below".
+- **2026-12-10 — Sienna exports every clip she passes (Alex: "the point of this was to make sure she can use the system end to end"; "use the mcp not api").** OpusClip only renders a clip's final file on export, and the engine approves only rendered clips. Sienna calls `opusclip_export_clip` (HD) once on each passed clip through the OpusClip MCP, never the API. Why: 46 passed clips sat unapproved because nobody exported them.
 
 ### 2026-12-10: Moving off Airtable onto Postgres, step 1 = a live read-only copy (Alex)
 - **Rule:** Dulcy moves off Airtable onto the engine's Postgres in 6 steps: 1) live copy of every table, 2) agent area, 3) replies, 4) campaigns and lead lists, 5) clients, sales and the rest, 6) Airtable read-only for one month, then cancel it. Each step goes live only after the one before works.
