@@ -1021,3 +1021,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: Reports in HQ are drawn in color, like the Campaigns page (Alex)
 - **Rule:** In HQ, Atlas's client report shows as colored cards, not paragraphs: the to-do first, then each client with a red/amber/green marker, pills for the numbers, the one action highlighted, and a colored tag per campaign. Slack keeps the plain text. New HQ reports follow this style.
 - **Why:** Alex 2026-12-10: "make it visually pleasing like … campaigns, the colors and the text" and "I just want to be able to look at it and know what I need to do."
+
+### 2026-12-10: Clips use OpusClip's Karaoke preset, no stock music (Alex)
+- **Rule:** The engine asks OpusClip for short clips with the built-in Karaoke preset template (`preset-fancy-Karaoke`), not the account's "Preset template 1". No default/stock music on clips; light music similar to Alex's own tracks is allowed later if it is better.
+- **Why:** The account template added a QR end card, a stacked same-face layout and stock music to every API clip, and editing Alex's brand kit does not reach API projects. Tested 2026-12-10 (project P3121015vvrE): the preset gives one full-frame shot, no QR card, no black ending, no music. Alex: "it doesnt help to edit each one" and "there shouldnt be that default music each time".
