@@ -2,7 +2,7 @@
 // how each campaign is doing, what is being built (list done? copy done?), and where to focus first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLine, buildState, nameParts, statsLine, clientBlock, clientBlocks, clientReportData, shortName, writeClientReport } from '../src/agents/atlasDaily.js';
+import { buildLine, buildState, nameParts, reportClients, statsLine, clientBlock, clientBlocks, clientReportData, shortName, writeClientReport } from '../src/agents/atlasDaily.js';
 import { containerIds, failNote, sendingLive, type CampaignRow, type Step } from '../src/hq/campaigns.js';
 import type { HowCampaign } from '../src/hq/today.js';
 
@@ -122,4 +122,37 @@ test('names say which campaign; a main record and its failed half are one line w
   assert.deepEqual([failed[0].name, failed[0].detail, failed[0].id], ['US Shopify DTC Brands · Product Page Video', why, 'main']);
   assert.equal(b.focus, `Fix US Shopify DTC Brands · Product Page Video: ${why}`);
   assert.deepEqual(b.view.next.filter((x) => x.tone === 'building').map((x) => x.name), ['US Shopify DTC Brands · AI Search Visibility Audit', 'US Shopify DTC Brands · Four Finished Meta Ads']);
+});
+
+test('round 3 fixes: lost client out, live main records not "next", failed lists red, finishing over 4% red, offers whole', () => {
+  // Twenty West: own workspace Inactive, "(Internal)" still Active → not a client of the report.
+  const ws = [
+    { id: 'w1', fields: { Name: 'Twenty West Media', Status: 'Inactive' } },
+    { id: 'w2', fields: { Name: 'Twenty West Media (Internal)', Status: 'Active' } },
+    { id: 'w3', fields: { Name: 'Dulcy', Status: 'Active' } },
+  ];
+  const idx = new Map([['w1', { key: 'tw', name: 'Twenty West Media', active: true }], ['w2', { key: 'tw', name: 'Twenty West Media', active: true }], ['w3', { key: 'd', name: 'Dulcy', active: true }]]);
+  assert.deepEqual(reportClients(ws, idx), ['Dulcy']);
+
+  assert.equal(nameParts('[Dulcy Free Campaigns] ChopShop (Billy Allen) - Outdoor, USA, DiscoLike (Lead Magnet - Free Sample Edit, Provisional Pricing)').title,
+    'ChopShop (Billy Allen) · Lead Magnet - Free Sample Edit', 'offer up to its comma, never cut mid-word');
+
+  const done3 = [step('list', 'done'), step('copy', 'done'), step('review', 'done')];
+  const rows = [
+    row({ id: 'p1', name: 'US Jewelry Brands - Fit (Direct Offer) - Direct Emails', progress: 0.99, bounce: 5.2 }),
+    row({ id: 'p2', name: 'US Jewelry Brands - Fit (Direct Offer) - Generic Emails', progress: 0.99, bounce: 3 }),
+    row({ id: 'main', name: 'US Jewelry Brands - Fit (Direct Offer)', group: 'building', steps: [step('list', 'bad', 'failed at Ready')] }),
+    row({ id: 'x', name: 'Watch Brands (Lead Magnet)', group: 'building', steps: [step('list', 'bad', 'failed at Ready')] }),
+    row({ id: 'y', name: 'Clock Brands (Lead Magnet)', group: 'building', steps: [...done3, step('launch', 'now', 'Build Ready')] }),
+  ];
+  const b = clientBlock('MJJ', rows, new Map());
+  assert.ok(!b.view.next.some((x) => x.id === 'main'), 'a main record whose parts are live is not a next campaign');
+  assert.deepEqual(b.view.next.find((x) => x.id === 'x')?.tag, 'List failed');
+  const hi = b.view.live.find((x) => x.id === 'p1')!;
+  assert.equal(hi.tag, 'High bounce');
+  assert.match(hi.detail, /^5\.2% bounce \(finishing\)/);
+  assert.equal(b.view.live.find((x) => x.id === 'p2')?.tag, 'Finishing');
+  assert.equal(b.light, '🔴');
+  assert.match(b.focus, /^Pause and check US Jewelry Brands · Direct Offer \(Direct\): 5\.2% bounce \(finishing\)/);
+  assert.ok(b.view.live.every((x) => !x.sub) && b.view.next.every((x) => !x.sub), 'targeting only when two names read the same');
 });

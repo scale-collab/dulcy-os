@@ -1239,6 +1239,14 @@ Each area has its one-line status and, under it, the detail (Round 6, 2026-11-28
   - **No doubles:** a main record and its "- Direct" / "- Generic" parts are one line. A failed build shows the real reason from the engine ("Generic half failed: the copy uses {HERO_PRODUCT} (empty for 196 leads)"), also in Campaign Center, instead of "build or launch failed".
   - **Live numbers:** "1 booked (14%) · 7 interested (15%) · 47 replies (4.7%) · 1,000 contacted · 10,000 sent" (the Campaign Center's rates: booked of interested, interested of replies, replies of contacted).
 - **Ada's brief in HQ (2026-12-10):** the to-do numbers are black circles again (not emojis); the counts on a heading line are pills; ⚠️ / 👀 / 📈 / 🏁 lines get a colored tag; agent lines show the agent's face. No doubled title (the block heading names it).
+- **Client report, round 4 (2026-12-10, Alex: "some of these don't look 100% right"):**
+  - A client whose own workspace is Inactive is left out even if its "(Internal)" workspace is still Active (Twenty West). Its campaigns still marked Active go under "Check in Airtable".
+  - A main record whose Direct/Generic parts are live is not listed under Next up (it is the live campaign), unless its build or launch failed.
+  - A failed list or copy step shows as red "List failed" / "Copy failed", not "Being built".
+  - Over 4% bounce is a red "High bounce" row even while finishing.
+  - The offer is shown whole (up to its first comma), never cut mid-word.
+  - The small targeting line shows only when two campaigns would otherwise read the same.
+  - The client card no longer repeats its action: it is in "Do first"; a small number by the client's name points to its line there.
 - **Today layout (2026-12-10):** "This week" (one row per number) and "Reports" moved to the right column, under Team check and above Content.
 - **Cancelled domains** (2026-12-10): when a domain's Purchase Status is Cancelled, its open "Replace Domain" rows in Spam Remediation Queue are set to Rejected automatically, along with its inboxes being marked Cancelled.
 
