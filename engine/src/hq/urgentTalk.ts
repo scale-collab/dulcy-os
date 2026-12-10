@@ -126,7 +126,6 @@ export function phoneGuide(alert: string, todo: string): string {
       ? `- He just asked for an action ("${todo}"). It was NOT done. A To-do "From your call: ${todo}" is now in HQ for his own tap. Tell him that in one short sentence (and answer any question in what he said).`
       : '- If he asks you to do something, don\'t do it: start your answer with one line "TODO: <the action in a few words>" (that line puts a To-do in HQ for his own tap and is not read out), then tell him it\'s waiting in HQ for his tap.',
     '- Don\'t end with a question: the call asks "Anything else?" for you.',
-    '- Still end with the line "Sources: ..." (kept in the chat, not read out).',
   ].join('\n');
 }
 

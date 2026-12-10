@@ -1080,3 +1080,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: Human Marketing's P.S. ".." is intentional (Alex)
 - **Rule:** The P.S. "or tell me to pound sand if you'd like.." ends with two periods on purpose. Agents never flag it as a typo or change it.
 - **Why:** Atlas listed it as a "small typo"; Alex: "thats intential".
+
+### 2026-12-10: No "Sources:" line at the end of agent answers (Alex)
+- **Rule:** Agents don't end HQ chat answers with "Sources: ...". HQ already shows what they read as chips under the answer.
+- **Why:** Alex: "no need to say sources in the end of the message since it already says it below".
