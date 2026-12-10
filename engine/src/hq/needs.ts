@@ -238,10 +238,12 @@ export function aggregateNeeds(s: NeedSources): NeedItem[] {
   const money = piles.Money ?? [];
   const others = PILES.filter((p) => p !== 'Money' && p !== 'Replies' && (piles[p] ?? []).length);
   const rest = others.flatMap((p) => piles[p]);
-  // The Inbox line (owner and member): replies waiting for an answer and follow-ups due, opening the Inbox.
+  // The Inbox line: replies waiting for an answer and follow-ups due, opening the Inbox. The inbox manager's list only
+  // (Alex 2026-12-10: "116 replies waiting in the inbox on my to-do list. That should be on [the inbox manager's]
+  // to-do list"); the owner sees the count in Ada's brief (Team update, Echo line), not as a to-do.
   const replies = piles.Replies ?? [];
-  const ib = s.inbox;
-  const n = ib ? ib.waiting + ib.followups : replies.length;
+  const ib = s.owner ? null : s.inbox;
+  const n = s.owner ? 0 : ib ? ib.waiting + ib.followups : replies.length;
   const oldestReply = ib ? ib.oldest : replies.map((d) => d.created).filter(Boolean).sort()[0] ?? '';
   if (n > 0) {
     out.push({
@@ -385,6 +387,9 @@ export function aggregateNeeds(s: NeedSources): NeedItem[] {
   if (s.owner) {
     for (const t of s.tasks ?? []) {
       if (t.status !== 'waiting_alex' || t.decision || (t.link ?? '').startsWith('decisions/')) continue;
+      // Scout's and Scribe's parts of a campaign plan go to Atlas, who leads the plan, not to Alex (Alex 2026-12-10:
+      // "Scout waiting on you: building 20 West list… Scout should go to Atlas"). Atlas's own task carries the plan.
+      if (t.agent === 'Scout' || t.agent === 'Scribe') continue;
       if (t.due && t.due > today) continue;
       out.push({ ...taskItem(t), group: t.overdue || t.stalled ? 'now' : 'later' });
     }

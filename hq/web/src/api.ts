@@ -139,6 +139,8 @@ export interface ProjectTaskRow { ids: string[]; name: string; due: string; clie
 export interface ProjectTasksData {
   date: string; today: string; matched: boolean; who: string; airtableUrl: string; readAt: string; hidden: number;
   overdue: ProjectTaskRow[]; due: ProjectTaskRow[]; week: ProjectTaskRow[]; alerts: ProjectTaskRow[];
+  /** Undated or 30+ days late, folded (Alex 2026-12-10). */
+  older?: ProjectTaskRow[];
 }
 export interface NeedCounts { total: number; now: number; later: number }
 export type NeedDay = 'yesterday' | 'today' | 'tomorrow';

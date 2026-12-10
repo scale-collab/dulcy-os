@@ -251,8 +251,8 @@ export async function actOnMyTask(at: Pick<HqAirtable, 'list' | 'get' | 'update'
   const ownerAlert = action === 'notmine' && user.role === 'owner' && !!agent && !isMoneyTask(text(r.fields[TF.name]));
   if (!mine && !ownerAlert) return { status: 403, error: 'this task is not assigned to you' };
   if (text(r.fields[TF.status]) === 'Done' || text(r.fields[TF.stage]) === 'Completed') return { status: 409, error: 'already done' };
-  if (action === 'done') await at.update(TASKS, id, { [TF.status]: 'Done' });
-  if (action === 'notmine') await at.update(TASKS, id, { [TF.status]: 'Done', [TF.notes]: notMineNote(user.name, agent === 'Ledger' ? '' : agent, now, String(r.fields[TF.notes] ?? '')) });
+  if (action === 'done') await at.update(TASKS, id, { [TF.status]: 'Done', [TF.stage]: 'Completed' });
+  if (action === 'notmine') await at.update(TASKS, id, { [TF.status]: 'Done', [TF.stage]: 'Completed', [TF.notes]: notMineNote(user.name, agent === 'Ledger' ? '' : agent, now, String(r.fields[TF.notes] ?? '')) });
   const due = opts.until === 'monday' ? nextMonday(now) : addDays(nyDate(now), 1);
   if (action === 'snooze') await at.update(TASKS, id, { [TF.due]: due });
   taskCache = null;

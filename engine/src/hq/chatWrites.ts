@@ -188,7 +188,7 @@ async function updatePmTask(c: WriteCtx, input: any) {
   for (const t of tasks) {
     if (!isOpen(t)) { skipped.push(`${t.name}: already done`); continue; }
     let fields: Record<string, unknown>; let before: Record<string, unknown>; let change: string;
-    if (action === 'done') { fields = { [TF.status]: 'Done' }; before = { [TF.status]: t.status || null }; change = 'marked done'; }
+    if (action === 'done') { fields = { [TF.status]: 'Done', [TF.stage]: 'Completed' }; before = { [TF.status]: t.status || null, [TF.stage]: t.stage || null }; change = 'marked done'; }
     else if (action === 'snooze') { fields = { [TF.due]: until }; before = { [TF.due]: t.due || null }; change = `due ${t.due || 'none'} → ${until}`; }
     else { fields = { [MF.assignee]: [person!.id] }; before = { [MF.assignee]: t.assignees }; change = `assigned to ${person!.name}`; }
     await at.update(TASKS, t.id, fields);
@@ -277,8 +277,8 @@ async function closeDuplicate(c: WriteCtx, input: any) {
   if (norm(t.name) !== norm(o.name)) throw new Error(`not the same alert: "${t.name}" vs "${o.name}"`);
   if (!agentFor(t.name) || isMoneyTask(t.name)) throw new Error(`"${t.name}" is not an agent alert; use update_pm_task for a person's task`);
   const stamp = `Closed as a duplicate of ${dup} by ${c.agent} (HQ, for ${c.user.name}), ${nyDate(c.now ?? new Date())}.`;
-  const fields = { [TF.status]: 'Done', [TF.notes]: t.notes ? `${t.notes}\n${stamp}` : stamp };
-  const before = { [TF.status]: t.status || null, [TF.notes]: t.notes || null };
+  const fields = { [TF.status]: 'Done', [TF.stage]: 'Completed', [TF.notes]: t.notes ? `${t.notes}\n${stamp}` : stamp };
+  const before = { [TF.status]: t.status || null, [TF.stage]: t.stage || null, [TF.notes]: t.notes || null };
   await at.update(TASKS, id, fields);
   dropTaskCache();
   const write = await logWrite(c, { action: 'alert_closed_duplicate', target: `airtable:${TASKS}/${id}`, label: t.name, before, after: fields, undo: { kind: 'airtable', table: TASKS, record: id, fields: before } });
