@@ -134,6 +134,8 @@ test('round 3 fixes: lost client out, live main records not "next", failed lists
   const idx = new Map([['w1', { key: 'tw', name: 'Twenty West Media', active: true }], ['w2', { key: 'tw', name: 'Twenty West Media', active: true }], ['w3', { key: 'd', name: 'Dulcy', active: true }]]);
   assert.deepEqual(reportClients(ws, idx), ['Dulcy']);
 
+  assert.equal(nameParts('[The Marketing Cartel] US Private-Pay Medical (Plastic Surgeons, Med Spas) - USA, DiscoLike (Free Month: Paid Search Test vs Search Outline)').title,
+    'US Private-Pay Medical (Plastic Surgeons, Med Spas) · Free Month: Paid Search Test vs Search Outline', 'commas inside brackets do not split');
   assert.equal(nameParts('[Dulcy Free Campaigns] ChopShop (Billy Allen) - Outdoor, USA, DiscoLike (Lead Magnet - Free Sample Edit, Provisional Pricing)').title,
     'ChopShop (Billy Allen) · Lead Magnet - Free Sample Edit', 'offer up to its comma, never cut mid-word');
 
@@ -148,11 +150,13 @@ test('round 3 fixes: lost client out, live main records not "next", failed lists
   const b = clientBlock('MJJ', rows, new Map());
   assert.ok(!b.view.next.some((x) => x.id === 'main'), 'a main record whose parts are live is not a next campaign');
   assert.deepEqual(b.view.next.find((x) => x.id === 'x')?.tag, 'List failed');
-  const hi = b.view.live.find((x) => x.id === 'p1')!;
-  assert.equal(hi.tag, 'High bounce');
-  assert.match(hi.detail, /^5\.2% bounce \(finishing\)/);
-  assert.equal(b.view.live.find((x) => x.id === 'p2')?.tag, 'Finishing');
+  // Direct + Generic halves = one row (Alex: "we aren't running 9"), numbers added up, the worst half's bounce.
+  assert.equal(b.view.live.length, 1);
+  const hi = b.view.live[0];
+  assert.deepEqual([hi.id, hi.tag, hi.name], ['main', 'High bounce', 'US Jewelry Brands · Direct Offer']);
+  assert.match(hi.detail, /^5\.2% bounce \(Direct half, finishing\) · .* · 4,000 sent$/);
+  assert.equal(b.view.finishing, 1);
   assert.equal(b.light, '🔴');
-  assert.match(b.focus, /^Pause and check US Jewelry Brands · Direct Offer \(Direct\): 5\.2% bounce \(finishing\)/);
+  assert.match(b.focus, /^Pause and check US Jewelry Brands · Direct Offer: 5\.2% bounce \(Direct half, finishing\)/);
   assert.ok(b.view.live.every((x) => !x.sub) && b.view.next.every((x) => !x.sub), 'targeting only when two names read the same');
 });

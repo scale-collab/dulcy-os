@@ -1247,6 +1247,7 @@ Each area has its one-line status and, under it, the detail (Round 6, 2026-11-28
   - The offer is shown whole (up to its first comma), never cut mid-word.
   - The small targeting line shows only when two campaigns would otherwise read the same.
   - The client card no longer repeats its action: it is in "Do first"; a small number by the client's name points to its line there.
+- **One row per campaign (2026-12-10, Alex: "why are there 9 campaigns for MJJ, we aren't running 9"):** a campaign's Direct and Generic halves are one row in the client report, with both halves' numbers added up, the worst half's bounce ("5.2% bounce (Generic half, finishing)"), and Sending / Finishing count campaigns, not halves. Names keep commas inside brackets ("US Private-Pay Medical (Plastic Surgeons, Med Spas)").
 - **Today layout (2026-12-10):** "This week" (one row per number) and "Reports" moved to the right column, under Team check and above Content.
 - **Cancelled domains** (2026-12-10): when a domain's Purchase Status is Cancelled, its open "Replace Domain" rows in Spam Remediation Queue are set to Rejected automatically, along with its inboxes being marked Cancelled.
 
