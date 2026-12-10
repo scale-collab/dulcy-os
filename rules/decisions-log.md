@@ -687,3 +687,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-10: Alex's typed HQ chats use the strong model + 12 look-ups; agents must say "I haven't checked X yet" instead of guessing; live copy = EmailBison sequence; done cards via Decisions lookup. Why: Atlas's wrong "old copy" answer on Human 680/681.
 - 2026-12-10: Human Marketing P.S. ".." (two periods) is intentional; never flag or fix it. Why: Alex, after Atlas called it a typo.
 - 2026-12-10: Agents stop writing a "Sources:" line; the chips under each answer already show it. Why: Alex.
+- 2026-12-10: Autopilot clip-approval tries (3) are counted per clip batch, not per video: a re-clip found its 3 tries used up on the old clips, so 46 passed clips were never approved.
