@@ -10,6 +10,7 @@ import {
   Pill, setCount, SkeletonCard, StatusDot, teamTone, timeAgo, type Tone,
 } from '../ui';
 import { ReportList } from './Reports';
+import { ClientReportView, isClientReportData, type ClientReportData } from './ClientReport';
 import { NeedFace, whoLabel } from './Needs';
 import { ProjectTasks } from './ProjectTasks';
 import { ContentCard } from './Content';
@@ -23,7 +24,7 @@ interface TodayData {
   signups?: number;
   brief: { title: string; body: string; created: string; dryRun: boolean; agent?: string; id?: number } | null;
   /** Atlas's daily client report (owner only, 2026-12-10). */
-  clientReport?: { title: string; body: string; created: string; dryRun: boolean; agent?: string; id?: number } | null;
+  clientReport?: { title: string; body: string; created: string; dryRun: boolean; agent?: string; id?: number; data?: unknown } | null;
   team: TeamLine[];
   activity?: TodayAgentDay[] | null;
   decisions: Record<string, number>;
@@ -129,7 +130,9 @@ export default function Today({ user }: { user: User }) {
           {/* Atlas's client report (Alex 2026-12-10): client by client, under the campaigns. */}
           {owner && (
             <Block icon="users" tone="accent" title="Atlas's client report" sub="Each client: what is live, full volume, how each campaign is doing, what is next">
-              <Brief brief={d.clientReport ?? null} agent="Atlas" empty="Atlas writes it every morning with Ada's brief." />
+              {isClientReportData(d.clientReport?.data)
+                ? <AtlasReport r={d.clientReport!} data={d.clientReport!.data} />
+                : <Brief brief={d.clientReport ?? null} agent="Atlas" empty="Atlas writes it every morning with Ada's brief." />}
             </Block>
           )}
           <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label})` : 'This week vs last week'}>
@@ -391,6 +394,23 @@ export function briefSections(body: string): BriefSection[] {
  * is left out: the Team check block beside it shows the same lines.
  */
 const SHOWN_ELSEWHERE = /^Team check/i;
+
+/** Atlas's client report in color: a slim header (who, when, Open full), then the cards. */
+function AtlasReport({ r, data }: { r: NonNullable<TodayData['clientReport']>; data: ClientReportData }) {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <Avatar name="Atlas" />
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold leading-snug">{r.title || "Atlas's client report"}</div>
+          <div className="text-xs text-muted">{timeAgo(r.created)}{r.dryRun ? ' · dry run' : ''}</div>
+        </div>
+        {r.id && <button type="button" onClick={() => go(`report/${r.id}`)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">Open full<Icon name="chevronRight" size={15} /></button>}
+      </div>
+      <ClientReportView d={data} />
+    </div>
+  );
+}
 
 function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief']; empty?: string; agent?: string }) {
   if (!brief) {

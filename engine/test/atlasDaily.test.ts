@@ -2,7 +2,7 @@
 // how each campaign is doing, what is being built (list done? copy done?), and where to focus first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLine, buildState, clientBlock, clientBlocks, shortName, writeClientReport } from '../src/agents/atlasDaily.js';
+import { buildLine, buildState, clientBlock, clientBlocks, clientReportData, shortName, writeClientReport } from '../src/agents/atlasDaily.js';
 import { containerIds, sendingLive, type CampaignRow, type Step } from '../src/hq/campaigns.js';
 import type { HowCampaign } from '../src/hq/today.js';
 
@@ -83,4 +83,19 @@ test('the report: "Do first" with number emojis, red clients first, live campaig
   assert.ok(lines.indexOf('*🔴 Dulcy*') < lines.findIndex((l) => l.endsWith(' Acme*')), 'red first');
   assert.ok(lines.includes('• TW Food is still Active for Twenty West: pause it or mark it Completed'));
   assert.doesNotMatch(text, /…/, 'no cut-off names');
+});
+
+test('HQ data for the colored view: to-do, one card per client (red first), a pill tag per campaign', () => {
+  const rows = [
+    row({ id: 'a', name: 'Dentists', client: 'Acme' }),
+    row({ id: 'z', name: 'Robotics', client: 'Dulcy', bounce: 6 }),
+  ];
+  const { blocks, extra } = clientBlocks(rows, ['Acme', 'Dulcy']);
+  const d = clientReportData(blocks, extra);
+  assert.equal(d.v, 1);
+  assert.deepEqual(d.todo[0], { client: 'Dulcy', light: 'red', focus: 'Pause and check Robotics: 6% bounce' });
+  assert.equal(d.clients[0].client, 'Dulcy');
+  assert.deepEqual(d.clients[0].live[0], { tone: 'bad', tag: 'High bounce', name: 'Robotics', detail: '6% bounce', n: 1 });
+  assert.equal(typeof d.clients[0].full.text, 'string');
+  assert.ok(!/[✅❌]/u.test(JSON.stringify(d)), 'colors come from HQ, not emojis');
 });

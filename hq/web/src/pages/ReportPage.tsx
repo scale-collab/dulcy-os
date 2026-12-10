@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type Report } from '../api';
 import { Avatar, BackLink, Card, cx, ErrorBox, ExtLink, Icon, Label, Markdown, PageSkeleton, Pill, timeAgo } from '../ui';
 import { scoreTone } from './Reports';
+import { ClientReportView, isClientReportData } from './ClientReport';
 
 export default function ReportPage({ id }: { id: number }) {
   const [r, setR] = useState<Report | null>(null);
@@ -22,7 +23,9 @@ export default function ReportPage({ id }: { id: number }) {
       <h1 className="mt-3 text-[26px] font-bold leading-tight tracking-tight sm:text-[28px]">{r.title}</h1>
       {r.link && !/^https:\/\/([a-z0-9-]+\.)*airtable\.com(\/|$)/i.test(r.link) && <div className="mt-3"><ExtLink href={r.link} className="inline-flex min-h-11 items-center gap-1.5"><Icon name="external" size={15} />Open the recording / source</ExtLink></div>}
 
-      {review ? (
+      {isClientReportData(r.data) ? (
+        <div className="mt-6"><ClientReportView d={r.data} /></div>
+      ) : review ? (
         <>
           <Card className="mt-6">
             <div className="flex items-center gap-5">
