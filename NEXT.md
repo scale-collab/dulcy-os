@@ -1,5 +1,9 @@
 # Where we are (update this at the end of every session)
 
+## TODAY 2026-12-10 (after Alex reviews the round-7 deploy)
+1. **Twenty West: retarget old interested leads** (carried from 12-08, not done 12-09): new campaign for every Interested lead older than 60 days, sent from Twenty West's accounts until ~12/19. Atlas builds it; Alex approves.
+2. **Later, not now:** Ada's agent lines as proactive department-head reports (RULES 2026-12-10).
+
 ## FIRST THING 2026-12-09 (Alex, 12-08)
 1. **Twenty West: retarget old interested leads.** New campaign for every Interested lead older than 60 days, sent from Twenty West's accounts while they still work (about 11 days left, until ~12/19 when Twenty West goes Inactive). Atlas builds it; Alex approves before launch.
 2. **Cartel: Hair campaign = hair RESTORATION only, no salons.** Alex talks to Atlas tomorrow; change the targeting and copy. Client (Marketing Cartel) said he will look at the current version.
