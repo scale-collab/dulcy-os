@@ -135,7 +135,7 @@ export default function Today({ user }: { user: User }) {
             </div>
           </Block>
           {/* A member's brief is Atlas's, about replies only (Alex 2026-12-01). */}
-          <Block icon="sparkles" tone="accent" title={owner ? "Ada's morning brief" : "Atlas's brief: replies"} sub={owner ? 'Each area, what the agents did, and what needs you' : 'Replies waiting, follow-ups due, the oldest waits, meetings booked'}>
+          <Block icon="sparkles" tone="accent" title={owner ? "Ada's morning brief" : "Atlas's brief: replies"} sub={owner ? 'What needs you, then an update from each agent' : 'Replies waiting, follow-ups due, the oldest waits, meetings booked'}>
             <Brief brief={d.brief} />
           </Block>
           {suggestions.length > 0 && (
@@ -397,8 +397,6 @@ export function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief
       </Card>
     );
   }
-  const sections = briefSections(brief.body).filter((s) => !SHOWN_ELSEWHERE.test(s.title));
-  const isKey = (s: BriefSection) => /^(Top \d|Overnight|Waiting on you|Do first)/i.test(s.title);
   // The block heading already names the brief (Alex 2026-12-10: "this is doubled"): only who, when and Open full here.
   return (
     <Card className="p-0">
@@ -407,11 +405,19 @@ export function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief
         <div className="min-w-0 flex-1 text-xs text-muted">Written {timeAgo(brief.created)}{brief.dryRun ? ' · dry run' : ''}</div>
         {brief.id && <button type="button" onClick={() => go(`report/${brief.id}`)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">Open full<Icon name="chevronRight" size={15} /></button>}
       </div>
-      <div className="divide-y divide-line">
-        {!sections.length && <div className="px-5 py-4"><Markdown text={brief.body} /></div>}
-        {sections.map((s, i) => <div key={i} className={cx('px-5', s.sub ? 'pb-1 pt-4' : 'py-4', isKey(s) && 'bg-sunken/50')}><BriefBlock s={s} big={isKey(s)} /></div>)}
-      </div>
+      <BriefBody body={brief.body} />
     </Card>
+  );
+}
+/** The brief's sections, the same on Today and on the report page (Alex 2026-12-10: "Open full" showed the old block of text). */
+export function BriefBody({ body }: { body: string }) {
+  const sections = briefSections(body).filter((s) => !SHOWN_ELSEWHERE.test(s.title));
+  const isKey = (s: BriefSection) => /^(Waiting on you|Do first|Team update)/i.test(s.title);
+  return (
+    <div className="divide-y divide-line">
+      {!sections.length && <div className="px-5 py-4"><Markdown text={body} /></div>}
+      {sections.map((s, i) => <div key={i} className={cx('px-5', s.sub ? 'pb-1 pt-4' : 'py-4', isKey(s) && 'bg-sunken/50')}><BriefBlock s={s} big={isKey(s)} /></div>)}
+    </div>
   );
 }
 

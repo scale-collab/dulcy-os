@@ -3,6 +3,7 @@ import { api, type Report } from '../api';
 import { Avatar, BackLink, Card, cx, ErrorBox, ExtLink, Icon, Label, Markdown, PageSkeleton, Pill, timeAgo } from '../ui';
 import { scoreTone } from './Reports';
 import { ClientReportView, isClientReportData } from './ClientReport';
+import { BriefBody } from './Today';
 
 export default function ReportPage({ id }: { id: number }) {
   const [r, setR] = useState<Report | null>(null);
@@ -51,6 +52,8 @@ export default function ReportPage({ id }: { id: number }) {
           </button>
           {full && <Card className="mt-2 anim-fade"><Markdown text={r.body ?? ''} /></Card>}
         </>
+      ) : r.kind === 'brief' ? (
+        <Card className="mt-6 p-0"><BriefBody body={r.body ?? ''} /></Card>
       ) : (
         <Card className="mt-6"><Markdown text={r.body ?? ''} /></Card>
       )}
