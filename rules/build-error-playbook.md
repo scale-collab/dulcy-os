@@ -58,3 +58,10 @@ Snapshots are historical and unverified against live n8n. Lead List Center stage
 - **Error:** `Failed to map '0.phone': Function 'if' finished with error! Function 'startsWith' not found!` (scenario 2482146).
 - **Cause:** the formula used `startsWith`, which is not a Make function. Make only checks this when the scenario runs, so the save succeeds and the first booking fails partway through. Records written before the failure (here a Sales Data row and a Close lead) get created again when the booking re-runs.
 - **Fix:** `substring(trim(X); 0; 1) = "+"`. Before saving a blueprint, check that every function used inside `{{ }}` is a Make function. After a re-run, check for duplicates.
+
+## n8n: "error (no message)" with no node, many runs stopped at the same second (Riley, 2026-12-10)
+- **Seen:** 3 System Issues at once (recmn3BiidrliRyKC KPI Snapshot, rec1glRHevkXPG1pU Inbox Manager, recfSOW2QUz3HVCI6 Canonical writer). 9 runs (executions 1471022 to 1519393, started on different days) all stopped at 2026-12-10 19:33:05Z, with no error text and no failing node.
+- **Cause:** n8n restarted (12/10, to switch on run-history pruning). On start-up n8n closes every run still marked "running" as failed and saves no data. Those runs were left open by the 12/09 disk-full Postgres outage and by earlier interruptions.
+- **How to spot it:** the same stop time across unrelated workflows, `node` empty, no `input`, and the start dates are older than the stop.
+- **Fix:** none in the workflows. Ignore them, and check what the lost runs would have done: a reply-intake run is covered by `inbox.reconcile` (7 days), and scheduled syncs catch up on their next run.
+- **Note:** an Ignored issue is not reopened when its signature repeats (it only counts Occurrences). A real "error (no message)" later on the same workflow shows only as a higher count. If that count rises outside a restart, look again.
