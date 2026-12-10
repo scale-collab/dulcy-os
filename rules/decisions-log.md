@@ -688,3 +688,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-10: Human Marketing P.S. ".." (two periods) is intentional; never flag or fix it. Why: Alex, after Atlas called it a typo.
 - 2026-12-10: Agents stop writing a "Sources:" line; the chips under each answer already show it. Why: Alex.
 - 2026-12-10: Autopilot clip-approval tries (3) are counted per clip batch, not per video: a re-clip found its 3 tries used up on the old clips, so 46 passed clips were never approved.
+- 2026-12-10: Sienna exports each passed clip with the OpusClip MCP (not the API). The engine now waits on a clip still rendering instead of holding it for good, and a pass that only found renders in progress does not use a try. Ada exported the 46 passed clips by hand once to unblock this batch.

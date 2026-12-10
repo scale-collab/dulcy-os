@@ -1084,3 +1084,4 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: No "Sources:" line at the end of agent answers (Alex)
 - **Rule:** Agents don't end HQ chat answers with "Sources: ...". HQ already shows what they read as chips under the answer.
 - **Why:** Alex: "no need to say sources in the end of the message since it already says it below".
+- **2026-12-10 — Sienna exports every clip she passes (Alex: "the point of this was to make sure she can use the system end to end"; "use the mcp not api").** OpusClip only renders a clip's final file on export, and the engine approves only rendered clips. Sienna calls `opusclip_export_clip` (HD) once on each passed clip through the OpusClip MCP, never the API. Why: 46 passed clips sat unapproved because nobody exported them.
