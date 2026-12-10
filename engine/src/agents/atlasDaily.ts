@@ -21,6 +21,8 @@ export interface ViewItem {
 export interface ClientView {
   client: string; light: 'red' | 'amber' | 'green'; focus: string; sending: number; finishing: number;
   full: { ok: boolean | null; text: string }; live: ViewItem[]; next: ViewItem[];
+  /** "Atlas thinks" (Alex 2026-12-10: "what Atlas thinks, basically as a client success manager"): up to 3 plain-code notes. */
+  thoughts?: string[];
 }
 export interface ClientBlock { client: string; light: Light; lines: string[]; focus: string; view: ClientView }
 const FINISHING = 0.95;
@@ -141,6 +143,7 @@ export function mergeHalves(halves: CampaignRow[], all: CampaignRow[], how: Map<
       progress: still.length ? Math.max(...still.map((x) => x.progress)) : Math.min(...g.map((x) => x.progress)),
       launchBy: { ...g[0].launchBy, date: dates[0] ?? null, now: g.some((x) => x.launchBy.now) },
       planned: g.some((x) => x.planned),
+      skipBouncePause: g.some((x) => x.skipBouncePause),
     };
     const hs = g.map((x) => how.get(x.id)).filter((x): x is HowCampaign => !!x);
     const mh = rate !== undefined ? campaignHow(m, rate) : hs.sort((a, b) => WORST.indexOf(a.how) - WORST.indexOf(b.how))[0];
@@ -193,8 +196,11 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
       : known.length ? `✅${nextDay ? ` until about ${md(nextDay)}` : ''}`
         : 'UNKNOWN';
 
-  // Over 4% bounce is red whether it is still sending or finishing (RULES: over 4% = pause and investigate).
+  // Over 4% bounce (Alex 2026-12-10: "don't pause those, they will pause themselves if they don't have the skip bounce
+  // on"): only a campaign with Skip Bounce Pause on is a to-do (red); the rest pause themselves (shown, amber, no to-do).
   const bounce = live.filter((r) => r.bounce > 4).sort((a, b) => b.bounce - a.bounce);
+  const noPause = bounce.filter((r) => r.skipBouncePause);
+  const autoPause = bounce.filter((r) => !r.skipBouncePause);
   const finishingOk = finishing.filter((r) => r.bounce <= 4);
   const fin = (r: CampaignRow & { bounceHalf?: string }) => { const t = [r.bounceHalf ? `${r.bounceHalf} half` : '', r.progress >= FINISHING ? 'finishing' : ''].filter(Boolean).join(', '); return t ? ` (${t})` : ''; };
   const look = sending.filter((r) => h(r)?.how === 'look' && r.bounce <= 4);
@@ -204,7 +210,7 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
   const planNext = sending.filter((r) => r.progress >= 0.6 && !r.planned);
   const rate = (r: CampaignRow) => (r.interested ? `1 interested per ${num(Math.round(r.sent / r.interested))} sent` : `0 interested in ${num(r.sent)} sent`);
 
-  const focus = bounce.length ? `Pause and check ${nm(bounce[0])}: ${pct(bounce[0].bounce)} bounce${fin(bounce[0])}${bounce.length > 1 ? ` (+${bounce.length - 1} more over 4%)` : ''}`
+  const focus = noPause.length ? `Check ${nm(noPause[0])}: ${pct(noPause[0].bounce)} bounce${fin(noPause[0])} and Skip Bounce Pause is on, so it won't pause itself${noPause.length > 1 ? ` (+${noPause.length - 1} more)` : ''}`
     : !sending.length && ready.length ? `Launch ${nm(ready[0].r)}: approved, ${ready[0].s.where}`
       : !sending.length && failed.length ? (failed[0].s.where.startsWith("build or") ? `Fix the failed launch of ${nm(failed[0].r)}` : `Fix ${nm(failed[0].r)}: ${failed[0].s.where}`)
         : !sending.length && inWork.length ? `Nothing sending: finish ${nm(inWork[0].r)} (${inWork[0].s.where})`
@@ -216,14 +222,17 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
                     : look.length ? `Look at ${nm(look[0])}: ${rate(look[0])}`
                       : planNext.length && !building.length ? `${nm(planNext[0])} is ${Math.round(planNext[0].progress * 100)}% sent: plan the next one`
                         : '';
-  const light: Light = !sending.length || bounce.length || failed.length ? '🔴' : spare.length || look.length || (planNext.length && !building.length) ? '🟡' : '🟢';
+  const light: Light = !sending.length || noPause.length || failed.length ? '🔴' : autoPause.length || spare.length || look.length || (planNext.length && !building.length) ? '🟡' : '🟢';
 
+  const thoughts = clientThoughts({ live, sending, focus, autoPause, look, planNext, building: building.length, agency });
   const lines: string[] = [];
   lines.push(`Sending: ${sending.length} · Finishing: ${finishing.length} · Full volume: ${full}`);
   if (focus) lines.push(`👉 ${focus}`);
   const section = (title: string, items: string[]) => { if (items.length) lines.push('', `_${title}_`, ...items.map((x) => `• ${x}`)); };
+  if (thoughts.length) lines.push('', '_Atlas thinks_', ...thoughts.map((x) => `💡 ${x}`));
   section('Live', [
-    ...bounce.map((r) => `🛑 ${nm(r)}: ${pct(r.bounce)} bounce${fin(r)}`),
+    ...noPause.map((r) => `🛑 ${nm(r)}: ${pct(r.bounce)} bounce${fin(r)}, Skip Bounce Pause on (won't pause itself)`),
+    ...autoPause.map((r) => `⏸ ${nm(r)}: ${pct(r.bounce)} bounce${fin(r)}, pauses itself`),
     ...look.map((r) => `⚠️ ${nm(r)}: ${rate(r)}`),
     ...well.map((r) => `✅ ${nm(r)}: ${rate(r)}`),
     ...pace.map((r) => `➖ ${nm(r)}: ${rate(r)}`),
@@ -244,9 +253,10 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
     return [...m.values()];
   };
   const view: ClientView = {
-    client, light: light === '🔴' ? 'red' : light === '🟡' ? 'amber' : 'green', focus, sending: sending.length, finishing: finishing.length, full: fullView,
+    client, light: light === '🔴' ? 'red' : light === '🟡' ? 'amber' : 'green', focus, sending: sending.length, finishing: finishing.length, full: fullView, thoughts,
     live: [
-      ...bounce.map((r) => live1('bad', 'High bounce', r, `${pct(r.bounce)} bounce${fin(r)} · `)),
+      ...noPause.map((r) => live1('bad', 'Bounce, no auto-pause', r, `${pct(r.bounce)} bounce${fin(r)}, Skip Bounce Pause on · `)),
+      ...autoPause.map((r) => live1('warn', 'Pauses itself', r, `${pct(r.bounce)} bounce${fin(r)} · `)),
       ...look.map((r) => live1('warn', 'Needs a look', r)),
       ...well.map((r) => live1('good', 'Doing well', r)),
       ...pace.map((r) => live1('plain', 'On pace', r)),
@@ -266,6 +276,53 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
   for (const it of [...view.live, ...view.next]) seen.set(plain(it.name), (seen.get(plain(it.name)) ?? 0) + 1);
   for (const it of [...view.live, ...view.next]) if ((seen.get(plain(it.name)) ?? 0) < 2) delete it.sub;
   return { client, light, lines, focus, view };
+}
+
+/**
+ * "Atlas thinks" for one client (Alex 2026-12-10: "improvements or stats or what Atlas thinks, basically as a client
+ * success manager"). Plain code from the live numbers, most useful first, at most 3, never the same as the to-do. Pure.
+ */
+export function clientThoughts(x: {
+  live: (CampaignRow & { bounceHalf?: string })[]; sending: CampaignRow[]; focus: string; autoPause: CampaignRow[];
+  look: CampaignRow[]; planNext: CampaignRow[]; building: number; agency?: number;
+}): string[] {
+  const out: string[] = [];
+  const per = (sent: number, int: number) => num(Math.max(1, Math.round(sent / int)));
+  const inFocus = (r: CampaignRow) => !!x.focus && x.focus.includes(nm(r));
+  // 1. Bounce that will pause itself: say why it matters, not "pause it".
+  if (x.autoPause.length) {
+    const r = x.autoPause[0];
+    out.push(`${nm(r)} is at ${pct(r.bounce)} bounce and will pause itself${x.autoPause.length > 1 ? ` (+${x.autoPause.length - 1} more)` : ''}: check that list's verification before any top-up (Scout).`);
+  }
+  // 2. Interested that do not turn into calls.
+  const sum = (f: 'sent' | 'interested' | 'booked' | 'replies' | 'contacted') => x.live.reduce((a, r) => a + (Number(r[f]) || 0), 0);
+  const unknown = x.live.filter((r) => r.bookedKnown === false).length;
+  const int = sum('interested'), booked = sum('booked'), sent = sum('sent');
+  if (unknown) out.push(`Meetings booked is empty in Airtable for ${unknown} live campaign${unknown === 1 ? '' : 's'}: log them so we can see what turns into calls.`);
+  else if (int >= 5 && booked === 0) out.push(`${int} interested but 0 booked: check Josh's follow-ups (Echo) and that bookings are logged.`);
+  else if (int >= 5 && booked / int < 0.1) out.push(`Only ${booked} of ${int} interested booked (${Math.round((booked / int) * 100)}%): tighten the reply-to-call follow-up (Echo).`);
+  // 3. A campaign with nothing to show after real volume (the to-do already names the first one).
+  const weak = x.sending.filter((r) => !r.interested && r.sent >= 1500 && r.bounce <= 4 && !inFocus(r));
+  if (weak.length) out.push(`${nm(weak[0])}: 0 interested in ${num(weak[0].sent)} sent${weak.length > 1 ? ` (+${weak.length - 1} more)` : ''}. Try new copy or a new offer (Scribe).`);
+  // 4. The best campaign, to copy.
+  const judged = x.live.filter((r) => r.sent >= 500 && r.interested > 0).sort((a, b) => a.sent / a.interested - b.sent / b.interested);
+  if (judged.length >= 2) {
+    const b = judged[0];
+    const avg = x.agency ? ` (agency average 1 per ${num(Math.max(1, Math.round(1 / x.agency)))})` : '';
+    out.push(`Best: ${nm(b)}, 1 interested per ${per(b.sent, b.interested)} sent${avg}. Use its audience or offer for the next campaign.`);
+  }
+  // 5. The client against the agency average.
+  if (x.agency && sent >= 2000) {
+    const mine = int / sent;
+    if (mine >= x.agency * 1.3) out.push(`Above the agency average: 1 interested per ${per(sent, int || 1)} sent vs 1 per ${num(Math.round(1 / x.agency))}.`);
+    else if (mine <= x.agency * 0.7) out.push(`Below the agency average: ${int ? `1 interested per ${per(sent, int)}` : `0 interested in ${num(sent)}`} sent vs 1 per ${num(Math.round(1 / x.agency))}. The offer may need a change (Scribe).`);
+  }
+  // 6. Nothing coming next while a campaign runs out.
+  if (x.planNext.length && !x.building && !/plan the next/.test(x.focus)) {
+    const r = x.planNext[0];
+    out.push(`Nothing is being built and ${nm(r)} is ${Math.round(r.progress * 100)}% sent: start the next list now (Scout).`);
+  }
+  return out.slice(0, 3);
 }
 
 /** The whole report (Slack mrkdwn): the to-do first (1️⃣ 2️⃣ …), then one short block per client, red first. Pure. */
@@ -298,7 +355,8 @@ export function clientBlocks(rows: CampaignRow[], activeClients: string[]): { bl
   const how = new Map(rows.filter((r) => r.group === 'live').map((r) => [r.id, campaignHow(r, rate)]));
   const blocks = activeClients.map((c) => clientBlock(shortClient(c), rows.filter((r) => r.client === c && r.clientActive !== false), how, rate));
   const lost = rows.filter((r) => r.group === 'live' && (r.clientActive === false || (!!r.client && !activeClients.includes(r.client))) && !containerIds(rows).has(r.id));
-  const extra = lost.map((r) => `${nm(r)} is still Active for ${shortClient(r.client) || 'an inactive client'}: pause it or mark it Completed`);
+  // FYI only (Alex 2026-12-10: "don't mark inactive"): no "pause it" or "mark it" advice here.
+  const extra = lost.map((r) => `${nm(r)} is still sending for ${shortClient(r.client) || 'an inactive client'} (client marked inactive)`);
   return { blocks, extra };
 }
 
