@@ -554,6 +554,10 @@ export interface Config {
   hqChatOwnerModel: string;
   /** Airtable → Postgres copy (migration step 1, Alex 2026-12-10): on unless AIRTABLE_MIRROR=off. Read-only on Airtable. */
   airtableMirrorOn: boolean;
+  /** Second look at chat answers with numbers or facts before they are saved (ANSWER_CHECK, default on; Alex 2026-12-10). */
+  answerCheckOn: boolean;
+  /** The cheap model that does that check (CHECK_MODEL, default WATCH_MODEL = Haiku 5.5). */
+  checkModel: string;
   /** Wait between the copy's own Airtable reads (ms, default 1000: about 1 a second, well under Airtable's 5). */
   airtableMirrorGapMs: number;
   /** At most this many Airtable reads per copy run (one run a minute). */
@@ -989,6 +993,8 @@ export function loadConfig(env = process.env): Config {
     hqChatOwnerMaxRounds: num('HQ_CHAT_OWNER_MAX_ROUNDS', 12, env),
     hqChatOwnerModel: (env.HQ_CHAT_OWNER_MODEL ?? '').trim() || env.CLAUDE_MODEL || 'claude-opus-5-5',
     airtableMirrorOn: (env.AIRTABLE_MIRROR || 'on').toLowerCase() !== 'off',
+    answerCheckOn: (env.ANSWER_CHECK || 'on').toLowerCase() !== 'off',
+    checkModel: (env.CHECK_MODEL ?? '').trim() || (env.WATCH_MODEL ?? '').trim() || 'claude-haiku-5-5',
     airtableMirrorGapMs: Math.max(250, num('AIRTABLE_MIRROR_GAP_MS', 1000, env)),
     airtableMirrorPagesPerRun: Math.max(1, Math.min(200, num('AIRTABLE_MIRROR_PAGES_PER_RUN', 40, env))),
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),
