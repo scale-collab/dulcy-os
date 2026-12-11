@@ -55,6 +55,8 @@ import { MAKE_TOOLS, makeExecutions, makeScenarios } from './chatMake.js';
 // Make fixes through Alex's card (Alex 2026-12-11): propose here, the engine applies on ✅ (agents/rileyMake.ts).
 import { PROPOSE_MAKE_TOOL as PROPOSE_MAKE_DEF } from '../agents/rileyMake.js';
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
+// Deep work (Alex 2026-12-11): a job too big for a chat turn goes to the agent's own full routine session; the answer comes back here.
+import { DEEP_WORK_GUIDE, DEEP_WORK_TOOL, handToSession } from './chatDeepWork.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
 import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
 import { DRAFT_SLACK_POST_TOOL, SLACK_POST_AGENTS, SLACK_POST_GUIDE, draftSlackPost } from './chatSlackPost.js';
@@ -184,7 +186,7 @@ const needAt = (at?: HqAirtable): HqAirtable => { if (!at) throw new Error('The 
 
 interface ToolOut { source: string; data: unknown; note: string; threadId?: number; card?: string; period?: Period }
 
-interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[]; asked?: boolean; phone?: boolean; depth?: number }
+interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[]; asked?: boolean; phone?: boolean; depth?: number; voice?: boolean; handed?: boolean }
 
 async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): Promise<ToolOut> {
   const { db, user } = deps;
@@ -328,6 +330,15 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       const r = await proposeMakeChange(deps.cfg, at as any, input ?? {}, { agent: ctx.agent, by: user.name });
       if (!ctx.asked && user.role === 'owner') await linkCard(db, { rec: r.rec, threadId: ctx.threadId, agent: ctx.agent, by: user.name }).catch(() => undefined);
       return { source: 'Decisions', note: `card ${r.rec}: Make scenario "${r.scenarioName}", waiting for Alex`, data: { card: r.rec, waiting_for: 'Alex\'s Approve on Decisions', changes: r.lines, said: 'Made an Apply Make Change card. Nothing has changed in Make yet: it is applied on Alex\'s ✅.' }, card: r.rec };
+    }
+    case 'hand_to_session': {
+      // Deep work (Alex 2026-12-11): typed, the owner's own chat, the agents that read the engine; once per answer.
+      if (ctx.asked || ctx.phone || ctx.voice) throw new Error('deep work is handed over from the owner\'s own typed chat only');
+      if (user.role !== 'owner') throw new Error('deep work is handed over in the owner\'s chats only');
+      if (!ENGINE_AGENTS.includes(ctx.agent)) throw new Error('this agent has no work session');
+      if (ctx.handed) throw new Error('one hand-off per answer: the job is already with your session');
+      ctx.handed = true;
+      return handToSession({ db, cfg: deps.cfg, agent: ctx.agent, threadId: ctx.threadId, by: user.name }, input ?? {});
     }
     case 'emailbison_campaign': return bisonCampaign(needAt(deps.at), deps.cfg, input ?? {});
     case 'emailbison_find': return bisonFind(needAt(deps.at), deps.cfg, input ?? {});
@@ -645,6 +656,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
+  // Deep work (Alex 2026-12-11): the owner's own typed chat (not voice, not a phone call, not an asked agent).
+  const deepOn = owner && !asked && !phone && !t.voice && ENGINE_AGENTS.includes(t.agent);
+  if (deepOn) stable[0] = `${stable[0]}\n${DEEP_WORK_GUIDE}`;
   const tools = phone ? [...TOOLS, ...investigate] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...((t.depth ?? 0) < MAX_ASK_DEPTH && !phone ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : []), ...(cardsOn && SCRIPT_NOTE_AGENTS.includes(t.agent) ? [SCRIPT_NOTE_TOOL as unknown as Tool] : [])];
   // Contracts (Alex 2026-12-03): Cole, in Alex's own chat: resend / void / change and resend, each ONE card.
   if (cardsOn) {
@@ -652,6 +666,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     if (C.CONTRACT_AGENTS.includes(t.agent)) { stable[0] = `${stable[0]}\n${C.contractGuide()}`; tools.push(...(C.CONTRACT_TOOLS as unknown as Tool[])); }
   }
   if (queueOn) tools.push(QUEUE_DRAFTS_TOOL as unknown as Tool, ...(REVIEW_TOOLS as unknown as Tool[]));
+  if (deepOn) tools.push(DEEP_WORK_TOOL as unknown as Tool);
   // Video ideas (Alex 2026-12-07): Sienna tweaks an idea from chat, in the owner's own chat only.
   if (writesOn && t.agent === 'Sienna' && user.role === 'owner') { stable[0] = `${stable[0]}\n${contentGuide()}`; tools.push(...(CONTENT_TOOLS as unknown as Tool[])); }
 
@@ -659,7 +674,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const periods: Period[] = []; // dated money reports read in this answer (periodLabel.ts)
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0, check: '' as string };
   const evidence: string[] = []; let unfinished = false; // look-up results for the answer check; refused or cut short
-  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked, phone, depth: t.depth ?? 0 };
+  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked, phone, depth: t.depth ?? 0, voice: Boolean(t.voice) };
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];

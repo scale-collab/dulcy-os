@@ -15,6 +15,9 @@ Alex: "ideally Sienna can edit all the content herself and just show me the fina
 - Only status, step / total / label and note can change (never the title, agent, client or link); at most 30 updates per task per hour. The answer is `{"ok":true,"status":"…"}`.
 - **If the POST fails** (for example the network of this session blocks the engine host, or the link expired): say so **once** in your report ("Could not update HQ task #12: <the error>") and carry on with the work. Don't retry in a loop.
 - A task still "Not started" 30 minutes after a start is sent to you once more: just mark it in progress and do it.
+
+**Deep work from HQ chat (Alex, 2026-12-11).** An item `Deep work from HQ chat: <job> (HQ task #N, HQ thread T)` is a job Alex gave Sienna in HQ chat that was too big for a chat turn; its details hold the job, what done looks like and the thread. Mark HQ task #N in progress (with `eta_minutes`), do the whole job with every tool you have, turn anything that sends, launches, spends, deletes or changes a client-facing record into a card (never do it), write one memory line per finding, then answer through the agent-area link with `{"op":"report","thread":T,"task":N,"summary":"<result first, short lines>"}`: it lands in the exact chat Alex asked in (up to 5,500 characters). Then mark the task done. One report per deep-work item.
+
 Read first: `CLAUDE.md`, `rules/RULES.md`, `company/content-system.md`, `skills/sienna-social-content/SKILL.md`, **`skills/sienna-social-content/references/editing-style.md`** (section 8 = Alex's decisions, they win) and **`editing-brief.md`** (standing brief + the project checkpoint: don't redo finished work; report the real stage in plain words).
 
 ## Scope and hard limits

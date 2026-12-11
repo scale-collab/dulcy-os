@@ -42,7 +42,11 @@ const RETRIES_5XX = 3;
 const TAG = 'routine-fire-payload';
 
 /** The runbook each routine follows (the routine's saved prompt points to the same file). */
-export const AGENT_RUNBOOK: Record<string, string> = { Riley: 'agents/riley-session.md', Sienna: 'agents/sienna-editor.md' };
+export const AGENT_RUNBOOK: Record<string, string> = {
+  Riley: 'agents/riley-session.md', Sienna: 'agents/sienna-editor.md',
+  // Deep work from HQ chat (Alex 2026-12-11): Atlas, Cole and Ada get their own routines (engine/deploy/ROUTINES.md).
+  Atlas: 'agents/atlas-session.md', Cole: 'agents/cole-session.md', Ada: 'agents/ada-session.md',
+};
 
 /** What the module uses from the outside world; tests swap these. */
 export const fireRuntime = {
@@ -311,7 +315,9 @@ export const UNSENT_AFTER_MS = 2 * 60_000;
  * An open HQ task of an agent with a routine that was never sent to it (made before tasks carried links,
  * or by a path that starts nothing): queued once, with its link (Alex 2026-11-29: Riley's 6 tasks sat at
  * "Not started" for 27 h, and the task list has no button to send them). Key first-send-task:<id>, so once
- * only; the 30-minute re-send then covers it like any other start. Returns how many were queued.
+ * only; the 30-minute re-send then covers it like any other start. A task with an engine job, or in a planned wait, is
+ * the engine's (taskWaits step 5): never sent (2026-12-11, before Atlas got a routine: its bounce and account-health
+ * tasks run on the engine and must not start a session each). Returns how many were queued.
  */
 export async function sendUnsentTasks(db: Db, agents: string[]): Promise<number> {
   if (!agents.length) return 0;
@@ -319,8 +325,9 @@ export async function sendUnsentTasks(db: Db, agents: string[]): Promise<number>
   const rows = (await db.query(
     `SELECT t.id, t.agent, t.title, t.notes, t.client, t.link FROM hq_agent_tasks t
       WHERE t.status = 'open' AND t.agent = ANY($1) AND t.created_at < $2
+        AND t.job_kind IS NULL AND (t.waiting_until IS NULL OR t.waiting_until <= $3)
         AND NOT EXISTS (SELECT 1 FROM agent_fire_pending p WHERE p.task_id = t.id)
-      ORDER BY t.id LIMIT 10`, [agents, new Date(now.getTime() - UNSENT_AFTER_MS)])).rows;
+      ORDER BY t.id LIMIT 10`, [agents, new Date(now.getTime() - UNSENT_AFTER_MS), now])).rows;
   let n = 0;
   for (const r of rows) {
     const reason = oneLine(`Open HQ task, not sent before: ${r.title} (HQ task #${r.id}${r.client ? `, ${r.client}` : ''})`, 400);
