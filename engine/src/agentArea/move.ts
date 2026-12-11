@@ -165,6 +165,7 @@ export async function areaStatus(db: Q): Promise<AreaStatusLine[]> {
 }
 
 export type CheckFormula = { formula: string; sortField?: string; sortDesc?: boolean };
+export type CheckLine = { formula: string; airtable: number; postgres: number; onlyAirtable: string[]; onlyPostgres: string[]; orderSame?: boolean; error?: string };
 /** The formulas the engine uses on each table (with sample values), for the check. The Emails ones are built by the
  *  engine's own code (checkEmails.ts, loaded only here: those modules import half the engine). */
 export async function checkFormulas(key: string): Promise<CheckFormula[]> {
@@ -205,12 +206,12 @@ const CHECK_FORMULAS: Record<string, CheckFormula[]> = {
  * Airtable copy, at_mirror, inside a transaction that is rolled back). Rows changed in the last 15 minutes can differ
  * (the copy is that old); anything else that differs is a bug to fix before moving.
  */
-export async function checkTable(db: Db, at: RawAt, key: string, now = new Date()): Promise<{ ok: boolean; message: string; lines: { formula: string; airtable: number; postgres: number; onlyAirtable: string[]; onlyPostgres: string[]; orderSame?: boolean }[] }> {
+export async function checkTable(db: Db, at: RawAt, key: string, now = new Date(), o: { log?: (l: CheckLine) => void; tries?: number; retryWaitMs?: number } = {}): Promise<{ ok: boolean; message: string; lines: CheckLine[] }> {
   const t = areaTable(key);
   if (!t) return { ok: false, message: `Unknown table "${key}".`, lines: [] };
   if ((await areaStateOf(db, t))?.state === 'postgres') return { ok: false, message: `${t.name} is already in Postgres (nothing to compare).`, lines: [] };
   const c = await db.connect();
-  const lines: { formula: string; airtable: number; postgres: number; onlyAirtable: string[]; onlyPostgres: string[]; orderSame?: boolean }[] = [];
+  const lines: CheckLine[] = [];
   try {
     await c.query('BEGIN');
     await c.query(`DELETE FROM agent_area WHERE table_id=$1`, [t.id]);
@@ -222,17 +223,29 @@ export async function checkTable(db: Db, at: RawAt, key: string, now = new Date(
     }
     for (const q of await checkFormulas(t.key)) {
       const max = t.bridge ? 10_000 : 1000; // Emails formulas can match thousands of its 42k rows
-      const a = await at.list(t.id, q.formula, [t.fields[0].id], max, { sortField: q.sortField, sortDesc: q.sortDesc });
+      // Airtable can be slow on a big table: a formula it does not answer is tried again, then shown as ERROR (the
+      // check goes on with the next one instead of stopping).
+      let a: { id: string }[] | null = null; let err = '';
+      for (let i = 0; i < (o.tries ?? 3) && !a; i++) {
+        try { a = await at.list(t.id, q.formula, [t.fields[0].id], max, { sortField: q.sortField, sortDesc: q.sortDesc }); }
+        catch (e) { err = String((e as Error).message ?? e).slice(0, 200); if (i + 1 < (o.tries ?? 3)) await new Promise((r) => setTimeout(r, o.retryWaitMs ?? 5000)); }
+      }
       const p = await store.list(t.id, q.formula, [t.fields[0].id], max, { sortField: q.sortField, sortDesc: q.sortDesc });
-      const A = new Set(a.map((x) => x.id)), P = new Set(p.map((x) => x.id));
-      const line = { formula: q.formula, airtable: a.length, postgres: p.length, onlyAirtable: [...A].filter((x) => !P.has(x)).slice(0, 10), onlyPostgres: [...P].filter((x) => !A.has(x)).slice(0, 10) } as (typeof lines)[number];
-      if (q.sortField) { const n = Math.min(a.length, p.length, 50); line.orderSame = a.slice(0, n).every((x, i) => x.id === p[i]?.id); }
-      lines.push(line);
+      let line: CheckLine;
+      if (!a) line = { formula: q.formula, airtable: -1, postgres: p.length, onlyAirtable: [], onlyPostgres: [], error: `Airtable did not answer: ${err}` };
+      else {
+        const A = new Set(a.map((x) => x.id)), P = new Set(p.map((x) => x.id));
+        line = { formula: q.formula, airtable: a.length, postgres: p.length, onlyAirtable: [...A].filter((x) => !P.has(x)).slice(0, 10), onlyPostgres: [...P].filter((x) => !A.has(x)).slice(0, 10) };
+        if (q.sortField) { const n = Math.min(a.length, p.length, 50); line.orderSame = a.slice(0, n).every((x, i) => x.id === p[i]?.id); }
+      }
+      lines.push(line); o.log?.(line);
     }
   } finally {
     await c.query('ROLLBACK').catch(() => undefined);
     c.release();
   }
   const diff = lines.filter((l) => l.onlyAirtable.length || l.onlyPostgres.length || l.orderSame === false).length;
-  return { ok: diff === 0, lines, message: diff ? `${t.name}: ${diff} of ${lines.length} formulas differ (rows changed in the last 15 minutes can; check the IDs).` : `${t.name}: all ${lines.length} formulas give the same rows in Postgres as in Airtable.` };
+  const errs = lines.filter((l) => l.error).length;
+  const parts = [diff ? `${diff} of ${lines.length} formulas differ (rows changed in the last 15 minutes can; check the IDs)` : '', errs ? `${errs} of ${lines.length} could not be read from Airtable (run the check again; not a Postgres problem)` : ''].filter(Boolean);
+  return { ok: !diff && !errs, lines, message: parts.length ? `${t.name}: ${parts.join('; ')}.` : `${t.name}: all ${lines.length} formulas give the same rows in Postgres as in Airtable.` };
 }
