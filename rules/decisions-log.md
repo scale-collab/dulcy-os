@@ -722,3 +722,5 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: Dashes: only em dashes (the long AI dash) are banned; regular hyphens are allowed but avoided. Why: Alex said dictation dropped "em"; he meant the long dash.
 - 2026-12-11: Stories v4: a call to action only on Saturday, as the SOP says; no ask on other days besides frame 1's poll. Why: Alex: "Follow the SOP."
 - 2026-12-11: Campaign plans get list sources: DiscoLike (default), past leads in EmailBison, later client sheets/CSV; every source goes through the same pipeline checks, never a silent DiscoLike fallback. Why: Twenty West revive plan ran DiscoLike twice despite the brief.
+- 2026-12-11: Stories written in Alex's coaches' style mixed with his own (one story across frames, a line per sentence); drafts rewritten as v5. Why: Alex sent 16 screenshots of how his coaches run stories.
+- 2026-12-11: Weekly ideas: videos needed plus 2 spares (Main 4, Raw 6). Why: Alex rejected 2 of 5 Raw ideas and was 1 short.
