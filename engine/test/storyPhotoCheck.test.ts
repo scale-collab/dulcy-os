@@ -101,3 +101,24 @@ test('render: the words are not in the same spot on every slide (frame 1 high, f
   const b = await words(await renderStoryImage(wide, 'Most cold email problems start before send.', '', null, { frame: 2 }));
   assert.ok(a.bottom < 960 && b.top > 960, `frame 1 words above the middle (${a.top}-${a.bottom}), frame 2 below (${b.top}-${b.bottom})`);
 });
+
+test('render: a photo full of faces gets the words beside it, never on it (Alex 2026-12-11: "shouldn\'t ever be over faces")', async () => {
+  // A 3:4 group photo whose faces fill it, and long words (the Dec 20 mirror selfie had its words over 4 faces).
+  const group = await sharp({ create: { width: 900, height: 1200, channels: 3, background: '#bb2211' } }).jpeg().toBuffer();
+  const copy = 'It claimed 27K in two days from one client upsell.\n\nBut it never made the system clear.\n\nI still did not know what they would set up.';
+  const img = await renderStoryImage(group, copy, '', null, { faces: [{ x: 0.05, y: 0.1, w: 0.9, h: 0.8 }], frame: 3 });
+  const raw = await sharp(img).raw().toBuffer();
+  const photoRows = new Set<number>(), textRows: number[] = [];
+  for (let y = 0; y < 1920; y++) {
+    let red = 0, white = 0;
+    for (let x = 0; x < 1080; x++) {
+      const i = (y * 1080 + x) * 3;
+      if (raw[i] > 150 && raw[i + 1] < 90 && raw[i + 2] < 80) red++;
+      if (raw[i] > 240 && raw[i + 1] > 240 && raw[i + 2] > 240) white++;
+    }
+    if (red > 300) photoRows.add(y);
+    if (white > 30) textRows.push(y);
+  }
+  assert.ok(textRows.length > 0 && photoRows.size > 0);
+  assert.equal(textRows.filter((y) => photoRows.has(y)).length, 0, 'no line of words crosses the photo');
+});

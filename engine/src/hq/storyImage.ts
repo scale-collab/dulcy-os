@@ -125,42 +125,49 @@ export async function renderStoryImage(photo: Uint8Array, copy: string, cta = ''
   const pic = await sharp(upright).extract(area).toBuffer();
   const ratio = area.width / area.height;
   const frame = opts.frame ?? 1;
-  // The words: main copy, then the CTA line under it.
   const inner = STORY_W - 2 * 90;
-  let size = copy.length > 220 ? 46 : copy.length > 140 ? 54 : 62;
-  let main = await outlinedText(copy.trim() || ' ', 'Bold', size, inner, 8);
-  while (main.h > 820 && size > 36) { size -= 6; main = await outlinedText(copy.trim(), 'Bold', size, inner, 8); }
-  const line = cta.trim() ? await outlinedText(cta.trim(), 'Bold', Math.round(size * 0.66), inner, 6) : null;
-  const gap = line ? 28 : 0;
-  const textH = main.h + gap + (line?.h ?? 0);
-  const textW = Math.max(main.w, line?.w ?? 0);
-  const textX = Math.round((STORY_W - textW) / 2);
-  // Faces in the photo's own pixels (inside the crop).
+  // Faces in the photo's own pixels (inside the crop), made a third bigger each way: the AI's boxes are rough, and
+  // words must never touch a face (Alex 2026-12-11: "shouldn't ever be over faces").
   const faces = (opts.faces ?? []).filter((f) => [f.x, f.y, f.w, f.h].every(Number.isFinite)).slice(0, 12)
-    .map((f) => ({ x: f.x * W - area.left, y: f.y * H - area.top, w: f.w * W, h: f.h * H }));
+    .map((f) => ({ x: (f.x - f.w / 3) * W - area.left, y: (f.y - f.h / 3) * H - area.top, w: f.w * W * 5 / 3, h: f.h * H * 5 / 3 }));
   const placed = (left: number, top: number, scale: number): Rect[] => faces.map((f) => ({ x: left + f.x * scale, y: top + f.y * scale, w: f.w * scale, h: f.h * scale }));
-
-  // The photo's possible places: filling the screen (a tall shot), or whole with the words above, below or on it.
-  type Place = { base: Buffer; faces: Rect[]; photo: Rect | null; spots: number[] };
-  const places: Place[] = [];
+  const fill = await sharp(pic).resize(STORY_W, STORY_H, { fit: 'cover' }).blur(40).modulate({ brightness: 0.6 }).toBuffer();
+  const full = Math.min(STORY_W / area.width, STORY_H / area.height);
   const steps = (from: number, to: number) => { const out: number[] = []; for (let y = from; y <= to; y += 30) out.push(y); if (!out.length) out.push(Math.max(SAFE_TOP - 60, Math.min(from, to))); return out; };
-  if (ratio >= 0.5 && ratio <= 0.62) {
-    const scale = Math.max(STORY_W / area.width, STORY_H / area.height);
-    const left = Math.round((STORY_W - area.width * scale) / 2), top = Math.round((STORY_H - area.height * scale) / 2);
-    const base = await sharp(pic).resize(Math.round(area.width * scale), Math.round(area.height * scale)).extract({ left: -left, top: -top, width: STORY_W, height: STORY_H }).toBuffer();
-    places.push({ base, faces: placed(left, top, scale), photo: null, spots: steps(SAFE_TOP - 60, SAFE_BOTTOM - textH) });
-  } else {
-    const fill = await sharp(pic).resize(STORY_W, STORY_H, { fit: 'cover' }).blur(40).modulate({ brightness: 0.6 }).toBuffer();
-    const full = ratio > STORY_W / STORY_H ? STORY_W / area.width : STORY_H / area.height;
+  type Place = { base: Buffer; faces: Rect[]; photo: Rect | null; spots: number[]; shrink: number; escape?: boolean };
+
+  // Lay the words out at one size; returns the best spot. Smaller sizes are tried only when every spot touches a face.
+  const layout = async (size: number) => {
+    let main = await outlinedText(copy.trim() || ' ', 'Bold', size, inner, 8);
+    while (main.h > 820 && size > 36) { size -= 6; main = await outlinedText(copy.trim(), 'Bold', size, inner, 8); }
+    const line = cta.trim() ? await outlinedText(cta.trim(), 'Bold', Math.round(size * 0.66), inner, 6) : null;
+    const gap = line ? 28 : 0;
+    const textH = main.h + gap + (line?.h ?? 0);
+    const textW = Math.max(main.w, line?.w ?? 0);
+    const textX = Math.round((STORY_W - textW) / 2);
+    const places: Place[] = [];
+    const tallShot = ratio >= 0.5 && ratio <= 0.62;
     const put = async (scale: number, top: number, spots: number[]) => {
       const w = Math.round(area.width * scale), h = Math.round(area.height * scale), left = Math.round((STORY_W - w) / 2);
       const base = await sharp(fill).composite([{ input: await sharp(pic).resize(w, h).toBuffer(), left, top }]).toBuffer();
-      places.push({ base, faces: placed(left, top, scale), photo: { x: left, y: top, w, h }, spots });
+      // A tall shot is made smaller only to keep the words off a face.
+      places.push({ base, faces: placed(left, top, scale), photo: { x: left, y: top, w, h }, spots, shrink: 1 - scale / full, escape: tallShot });
     };
-    // Words in the fill above the photo, or below it (the photo made a little smaller when it has to be).
+    if (tallShot) {
+      // A tall shot fills the screen.
+      const scale = Math.max(STORY_W / area.width, STORY_H / area.height);
+      const left = Math.round((STORY_W - area.width * scale) / 2), top = Math.round((STORY_H - area.height * scale) / 2);
+      const base = await sharp(pic).resize(Math.round(area.width * scale), Math.round(area.height * scale)).extract({ left: -left, top: -top, width: STORY_W, height: STORY_H }).toBuffer();
+      places.push({ base, faces: placed(left, top, scale), photo: null, spots: steps(SAFE_TOP - 60, SAFE_BOTTOM - textH), shrink: 0 });
+    } else {
+      // The whole photo in the middle, words on it.
+      const h = Math.round(area.height * full);
+      await put(full, Math.round((STORY_H - h) / 2), steps(SAFE_TOP - 60, SAFE_BOTTOM - textH));
+    }
+    // Words in the blurred fill above or below the photo, the photo made smaller as far as it has to be (any shot).
     const room = SAFE_BOTTOM - SAFE_TOP;
     const scale = Math.min(full, (STORY_H - 80 - SAFE_TOP - textH - 50) / area.height, STORY_W / area.width);
-    if (scale >= full * 0.72) {
+    if (scale >= full * 0.35) {
       const h = area.height * scale, group = textH + 50 + h;
       const y0 = Math.max(SAFE_TOP - 40, Math.round(SAFE_TOP + (room - group) / 2));
       await put(scale, Math.round(Math.min(STORY_H - 40 - h, y0 + textH + 50)), [y0]);
@@ -168,25 +175,35 @@ export async function renderStoryImage(photo: Uint8Array, copy: string, cta = ''
       const textTop = Math.min(SAFE_BOTTOM - textH, Math.round(yTop + h + 50));
       await put(scale, yTop, [textTop]);
     }
-    // The whole photo in the middle, words on it.
-    const h = Math.round(area.height * full);
-    await put(full, Math.round((STORY_H - h) / 2), steps(SAFE_TOP - 60, SAFE_BOTTOM - textH));
-  }
-  let best: { place: Place; top: number; score: number } | null = null;
-  for (const place of places) {
-    const luma = await lumaMap(place.base);
-    for (const top of place.spots) {
-      const text = { x: textX, y: top, w: textW, h: textH };
-      const { mean, sd } = luma(text);
-      const onFill = !!place.photo && overlap(text, place.photo) < text.w * text.h * 0.05;
-      const score = spotScore({ text, faces: place.faces, mean, sd, onFill, frame });
-      if (!best || score < best.score) best = { place, top, score };
+    let best: { place: Place; top: number; score: number; hit: boolean } | null = null;
+    for (const place of places) {
+      const luma = await lumaMap(place.base);
+      for (const top of place.spots) {
+        const text = { x: textX, y: top, w: textW, h: textH };
+        const { mean, sd } = luma(text);
+        const onFill = !!place.photo && overlap(text, place.photo) < text.w * text.h * 0.05;
+        const hit = coversFace(text, place.faces);
+        // A smaller photo costs a little; a face costs more than anything else.
+        const score = spotScore({ text, faces: place.faces, mean, sd, onFill, frame }) + Math.max(0, place.shrink - 0.28) * 250 + (place.escape ? 300 : 0);
+        if (!best || (best.hit && !hit) || (best.hit === hit && score < best.score)) best = { place, top, score, hit };
+      }
     }
-  }
-  const { place, top } = best!;
+    return { ...best!, main, line, gap };
+  };
+  let size = copy.length > 220 ? 46 : copy.length > 140 ? 54 : 62;
+  let out = await layout(size);
+  while (out.hit && size > 36) { size -= 8; out = await layout(size); }
+  const { place, top, main, line, gap } = out;
   const layers = [{ input: main.png, left: Math.round((STORY_W - main.w) / 2), top }];
   if (line) layers.push({ input: line.png, left: Math.round((STORY_W - line.w) / 2), top: top + main.h + gap });
   return sharp(place.base).composite(layers).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+}
+
+/** Do the words (with a margin) touch any face? Pure. */
+export function coversFace(text: Rect, faces: Rect[]): boolean {
+  const pad = 24;
+  const box = { x: text.x - pad, y: text.y - pad, w: text.w + 2 * pad, h: text.h + 2 * pad };
+  return faces.some((f) => overlap(box, f) > 0);
 }
 
 /** The signature in a story image link (ENGINE_SECRET). Pure. */

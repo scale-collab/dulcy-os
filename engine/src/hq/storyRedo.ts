@@ -16,7 +16,7 @@ import { LAYOUT_DONE } from './contentStoryJob.js';
 
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();
 export const MAX_REDO = 3;
-export const NEW_WRITER = /^Written v8/;
+export const NEW_WRITER = /^Written v9/;
 /** The error a retired AI model gives. */
 export const MODEL_GONE = /model_not_found|has been deprecated/i;
 

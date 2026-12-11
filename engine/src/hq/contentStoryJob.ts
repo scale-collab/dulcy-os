@@ -59,7 +59,7 @@ export const DAY_TYPES: Readonly<Record<number, { type: string; how: string }>> 
   3: { type: 'Educational', how: 'Teach how one thing works, step by step, in plain words.' },
   4: { type: 'Mix', how: 'Mix a value frame, a personal frame and a credibility frame around one idea.' },
   6: { type: 'Credibility + CTA', how: 'Show credibility, then end with a clear call to action for the asset.' },
-  0: { type: 'Educational + talking head', how: 'Teach one clear idea. Frame 2 is a short line Alexander says to camera (role Personal / BTS, starts with "Talking head:").' },
+  0: { type: 'Educational + talking head', how: 'Teach one clear idea. Frame 2 is a short personal line in Alexander\'s own words, as if he says it to camera (role Personal / BTS). Write only the words; never a label like "Talking head:".' },
 };
 /**
  * How the stories sound and read (Alex 2026-12-11, 16 screenshots of his coaches' stories: "understand the format,
@@ -98,7 +98,7 @@ export const dayType = (date: string) => DAY_TYPES[new Date(`${date}T12:00:00Z`)
  * only `asset`, a real thing. 2026-12-11: each day follows its SOP type, not the video's topic; the video is
  * material; frame 1 is a poll question; no repeat of the days before). Pure.
  */
-export function storyPrompt(o: { count: number; mode: string; framework: string; title: string; brief: string; source: string; asset: string; guide?: string; fix?: string[]; date?: string; recent?: string[] }): string {
+export function storyPrompt(o: { count: number; mode: string; framework: string; title: string; brief: string; source: string; asset: string; guide?: string; fix?: string[]; date?: string; recent?: string[]; part?: { n: number; of: number } }): string {
   const day = dayType(o.date ?? '2026-12-16');
   const cta = dayCta(o.date ?? '2026-12-16', { title: o.title, guide: o.guide ?? '' });
   return [
@@ -106,8 +106,10 @@ export function storyPrompt(o: { count: number; mode: string; framework: string;
     `Use ${o.count} frames. Mode: ${o.mode}. Framework: ${o.framework}.`,
     `TODAY'S STORY TYPE: ${day.type}. ${day.how}`,
     'The sequence does NOT have to be about the video below: the video is material to draw ideas, lessons and facts from. Write what fits today\'s story type for business owners who want more sales calls.',
+    ...(o.part && o.part.of > 1 ? [`This is story ${o.part.n} of ${o.part.of} made from this video; the others go out on other days. Split the video into ${o.part.of} parts in order and use only the ideas, examples, stories and numbers from part ${o.part.n}. Never retell a story or example from another part (Alex 2026-12-11: the same story on two days is terrible).`] : []),
     ...(o.recent?.length ? [`Already covered in the last 4 weeks and this week (newest first): ${o.recent.join(' | ')}. Do not repeat these topics or angles: find a new one.`] : []),
-    'FRAME 1 opens a conversation (the SOP: the first story gets the most views). Usually a poll question with two short answers people reply with ("Quick poll: do you write your own cold emails? Reply YES or NO"), or a real question ("If you\'re struggling with cold email right now, what\'s the #1 thing?"), or an invite to DM questions about the topic. Never silly. Role "Hook / Poll", interactive element "Question".',
+    'FRAME 1 opens a conversation (the SOP: the first story gets the most views). Usually a poll question with two short answers people reply with ("Do you write your own cold emails?"), or a real question ("If you\'re struggling with cold email right now, what\'s the #1 thing?"), or an invite to DM questions about the topic. Never silly. Role "Hook / Poll", interactive element "Question". Start straight with the question or a scene: never "Quick question", "Quick poll" or any warm-up line, and word it unlike the other days. The copy is the question only; how to answer (like "Reply YES or NO") goes in "cta" alone, never in the copy too.',
+    'Only the words people see go in "copy": no labels, notes or directions for Alexander (no "Talking head:", "B-roll:", "Note:", "Visual:").',
     'Follow these rules: at most 35 words a frame, 2 to 5 short lines; simple words a 10 year old understands, said the way Alexander talks to a friend; no long titles in quotes; no AI-sounding hype; do not hard sell unless mode is Promotional.',
     STORY_STYLE,
     'NO DASHES, EVER (Alex): never write a long dash, a short dash or " - " between words, and never start a line with "-". Use a full stop or a comma.',
@@ -146,12 +148,42 @@ export function madeUpNumbers(frames: StoryPlanFrame[], source: string): string[
 }
 
 /** The plan OpenAI returned: a title and 4+ frames (cut to count). Pure. */
+const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+/** Lines that are a note for the writer, not words to show (Alex 2026-12-11: "I don't need writer notes"). */
+const LABEL = /^\s*(talking head|to camera|b-?roll|note|notes|visual|on screen|on-screen text|voice ?over|caption|scene|frame \d+)\s*:\s*/i;
+/** A warm-up opener (Alex 2026-12-11: "Quick question." on every day is terrible). */
+const WARMUP = /^\s*(quick (question|poll|one|q)|real quick|question for you|honest question|poll)\s*[.:!?,]*\s*/i;
+const ASK = /^\s*(reply|answer|dm|comment|vote|tell me)\b/i;
+/**
+ * A frame's words as they are shown: writer labels taken off, no warm-up opener on frame 1, and the ask written once
+ * (Alex 2026-12-11: frame 1 showed "Reply YES or NO." twice). Pure.
+ */
+export function cleanFrame(x: StoryPlanFrame, first: boolean): StoryPlanFrame {
+  let copy = String(x?.copy ?? '');
+  let cta = String(x?.cta ?? '').trim();
+  const lines = copy.split('\n').map((l) => l.replace(LABEL, ''));
+  if (first) {
+    const at = lines.findIndex((l) => l.trim());
+    if (at >= 0) { lines[at] = lines[at].replace(WARMUP, ''); lines[at] = lines[at].charAt(0).toUpperCase() + lines[at].slice(1); }
+  }
+  // The ask already in the words: shown once there, not again as the small line under them.
+  if (cta && lines.some((l) => l.trim() && (norm(l) === norm(cta) || (ASK.test(l) && ASK.test(cta))))) cta = '';
+  copy = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return { ...x, copy, cta };
+}
+/** Which of a video's stories this is ("… · Story 2" of 3), so each tells a different part of the video. Pure. */
+export function storyPart(name: string, siblings: number): { n: number; of: number } | undefined {
+  const n = Number(name.match(/Story (\d+)\s*$/i)?.[1]);
+  if (!Number.isFinite(n) || n < 1 || siblings < 2) return undefined;
+  return { n: Math.min(n, siblings), of: siblings };
+}
+
 export function parseStoryPlan(answer: any, count: number, fallbackTitle: string): { sequenceTitle: string; frames: StoryPlanFrame[]; keyword: string } {
   let text = String(answer?.output_text ?? '');
   if (!text) for (const o of Array.isArray(answer?.output) ? answer.output : []) for (const c of Array.isArray(o?.content) ? o.content : []) if (c?.type === 'output_text' && !text) text = String(c.text ?? '');
   let j: any;
   try { j = noDashesDeep(JSON.parse(text)); } catch { throw new PermanentError('The AI did not return valid story JSON.'); }
-  const frames = Array.isArray(j?.frames) ? j.frames.slice(0, count) : [];
+  const frames = (Array.isArray(j?.frames) ? j.frames.slice(0, count) : []).map((x: StoryPlanFrame, i: number) => cleanFrame(x, i === 0));
   if (frames.length < 4) throw new PermanentError('The generated story plan contains fewer than four frames.');
   const keyword = String(j.keyword ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
   return { sequenceTitle: String(j.sequenceTitle ?? fallbackTitle), frames, keyword: keyword && keyword !== 'GUIDE' ? keyword : '' };
@@ -440,9 +472,10 @@ export const contentStoryStage: Stage = async (ctx) => {
       .filter((r) => { const d = s(r.fields[SQ.date]).slice(0, 10); return r.id !== seqId && d >= from && d <= to && s(r.fields[SQ.status]) !== 'Failed'; })
       .sort((a, b) => s(b.fields[SQ.date]).localeCompare(s(a.fields[SQ.date])))
       .map((r) => s(r.fields[SQ.notes]).match(/Topic: "([^"]+)"/)?.[1] ?? '').filter(Boolean).slice(0, 30);
+    const part = storyPart(s(f[SQ.name]), sibIds.length);
     const write = async (callKey: string, fix?: string[]) => parseStoryPlan(await ctx.paid({
       callKey, provider: 'openai', units: 1,
-      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset: video, guide: guideName, fix, date, recent }), text: { format: { type: 'json_object' } } }, 300_000),
+      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset: video, guide: guideName, fix, date, recent, part }), text: { format: { type: 'json_object' } } }, 300_000),
       dryRunResult: () => ({}),
     }), count, title);
     // Numbers only from the video: one rewrite, then it stops for Alex (2026-12-10).
@@ -537,7 +570,7 @@ export const contentStoryStage: Stage = async (ctx) => {
         }
       } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v8 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v9 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {
