@@ -1162,3 +1162,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-11: Build every Postgres step first; switch HQ over slowly, only after it is confirmed (Alex)
 - **Rule:** Build steps 2-5 of the Airtable move in Postgres first (agent area, replies, campaigns/lead lists, clients/sales/rest). HQ keeps reading Airtable until the new build is fully built out and confirmed; then HQ switches to it slowly, one part at a time.
 - **Why:** Alex: "focus on getting everything done and then slowly start switching the HQ to read from the copy once we confirm that it's all fully built out."
+
+### 2026-12-11: HQ reports are white with dark text, no gray bands (Alex)
+- **Rule:** Ada's brief (Today and the report page) shows every section on the card's white, in the main dark text color. No gray band behind "Bottom line" or "Team update", no mid-gray body text.
+- **Why:** Alex 2026-12-11 on the morning brief: "dont like the gray on gray can you make it a bit easier to read".

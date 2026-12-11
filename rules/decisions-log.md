@@ -708,4 +708,6 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: HQ chat only lets go of the bottom when Alex scrolls (wheel, touch, keys, scrollbar). Why: Cole's chat kept opening part-way up with "New messages" because its cards moved the page.
 - 2026-12-11: Phone chat box is compact: Talk is icon only, placeholder "Reply…", tighter buttons. Why: Alex wanted more room at the bottom on a phone.
 - 2026-12-11: Airtable move: build steps 2-5 in Postgres first; HQ keeps reading Airtable and switches over slowly, part by part, only after the build is confirmed. Step 1 done: 57 tables, 93,698 rows, 551 files (202 MB). Why: Alex.
+- 2026-12-11: Airtable move step 2 ("agent area") = Decisions, Activity Log, System Issues and Dulcy Reply Agent Events; these 4 tables move fully to Postgres. Tasks is not in step 2. Why: Alex defined the scope (it was not written down).
+- 2026-12-11: Ada's brief: no gray band behind key sections, body text in the dark main color. Why: Alex found gray on gray hard to read.
 - 2026-12-11: Story words go around the picture (above/below the photo or on a calm part), never over faces, high and low in turn slide to slide; the 9 drafted sequences get their images remade (same words and photos). Why: Alex: text sat dead center on every slide, covered his and his mom's faces (Dec 21 frame 4), and was hard to read over busy photos.
