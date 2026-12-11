@@ -2208,3 +2208,9 @@ CREATE TABLE IF NOT EXISTS at_mirror_files (
   seen_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS at_mirror_files_rec ON at_mirror_files (table_id, rec_id);
+
+-- Campaign plans can build their list from more than one source (Alex, 2026-12-11). 'discolike' (default, as before)
+-- or 'past_replies' (leads already in the client's EmailBison workspaces, from the Emails table). source_opts holds
+-- that source's settings: { workspaces: number[], statuses: string[], quiet_days: number, include_free: boolean }.
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_source TEXT NOT NULL DEFAULT 'discolike';
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS source_opts JSONB;

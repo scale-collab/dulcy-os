@@ -727,7 +727,10 @@ async function main() {
       const p = (await db.query(`SELECT id, state, lead_list_rec, copy_state, copy_round FROM campaign_plans WHERE id=$1`, [id])).rows[0];
       if (!p) throw new Error(`plan ${id} not found`);
       const said: string[] = [];
-      if (p.state === 'stuck' && p.lead_list_rec) {
+      // A past-replies plan stuck before approval 1 (2026-12-11): the import runs again (never DiscoLike).
+      const imported = await (await import('./agents/campaignPlan.js')).continueImport(db, cfg, id);
+      if (imported) said.push(imported);
+      else if (p.state === 'stuck' && p.lead_list_rec) {
         const last = (await db.query(`SELECT j.kind, j.status FROM airtable_jobs a JOIN jobs j ON j.id=a.job_id WHERE a.record_id=$1 ORDER BY j.id DESC LIMIT 1`, [p.lead_list_rec])).rows[0];
         const { planStateAfter, continueFailedQa } = await import('./agents/campaignPlan.js');
         // A plan stuck on a failed QA (2026-11-30): Run Automated QA is pressed again on the Lead List (Engine Action).
