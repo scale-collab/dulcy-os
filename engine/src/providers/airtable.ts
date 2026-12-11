@@ -90,7 +90,8 @@ export function createAirtableClient(o: AirtableOptions) {
   }
 
   // Airtable → Postgres step 2 (Alex 2026-12-11): a table moved to Postgres (Decisions, Activity Log, System Issues,
-  // Reply Agent Events, one switch each) is read and written there instead; every other table is untouched.
+  // one switch each) is read and written there instead; every other table is untouched. Step 3: a bridged table
+  // (Emails, Reply Agent Events) is read from Postgres, but written to Airtable first and Airtable's answer stored.
   const pg = (tableId: string) => (o.route === false ? Promise.resolve(null) : areaFor(tableId));
 
   return {
@@ -140,12 +141,13 @@ export function createAirtableClient(o: AirtableOptions) {
      * ONE page (up to 100 records) for the Postgres copy (airtable/mirror.ts, Alex 2026-12-10). POST listRecords, so a
      * 300-field table's field list does not overflow the URL. Read-only. Same key-field rule as list(): refused, and stripped.
      */
-    async listPage(tableId: string, o: { formula?: string; fieldIds: string[]; offset?: string }): Promise<{ records: AirtableRecord[]; offset?: string }> {
+    async listPage(tableId: string, o: { formula?: string; fieldIds: string[]; offset?: string; sort?: { field: string; direction: 'asc' | 'desc' }[] }): Promise<{ records: AirtableRecord[]; offset?: string }> {
       if (o.fieldIds.some(isBisonKeyField) || (o.formula ?? '').includes(BISON_KEY_FIELD) || /\{\s*emailbison\s*api\s*\}/i.test(o.formula ?? '')) {
         throw new PermanentError('Database: the "EmailBison API" field is never read here (a workspace key)');
       }
       const body: Record<string, unknown> = { returnFieldsByFieldId: true, pageSize: 100, fields: o.fieldIds };
       if (o.formula) body.filterByFormula = o.formula;
+      if (o.sort?.length) body.sort = o.sort;
       if (o.offset) body.offset = o.offset;
       const r = await call('POST', `/${tableId}/listRecords`, body);
       const records = (r.records ?? []).map((x: any) => ({ id: String(x.id), fields: stripBisonKey(x.fields ?? {}), ...(x.createdTime ? { createdTime: String(x.createdTime) } : {}) }));
@@ -153,16 +155,18 @@ export function createAirtableClient(o: AirtableOptions) {
     },
     /** Create one record (fields by ID); returns its record ID. */
     async create(tableId: string, fields: Record<string, unknown>): Promise<string> {
-      const s = await pg(tableId); if (s) return s.create(tableId, fields);
-      const r = await call('POST', `/${tableId}`, { records: [{ fields }], typecast: true });
+      const s = await pg(tableId); if (s && !s.bridged(tableId)) return s.create(tableId, fields);
+      const r = await call('POST', `/${tableId}`, { records: [{ fields }], typecast: true, ...(s ? { returnFieldsByFieldId: true } : {}) });
       const id = String(r.records?.[0]?.id ?? '');
       if (!id) throw new RetryableError('Database: no record ID returned for the new record');
+      if (s) await s.putBridged(tableId, r.records ?? []); // bridged (step 3): Airtable's answer is the Postgres row
       return id;
     },
     /** Update fields by ID. Select options are given by name (typecast). */
     async update(tableId: string, recordId: string, fields: Record<string, unknown>): Promise<void> {
-      const s = await pg(tableId); if (s) return s.update(tableId, recordId, fields);
-      await call('PATCH', `/${tableId}`, { records: [{ id: recordId, fields }], typecast: true });
+      const s = await pg(tableId); if (s && !s.bridged(tableId)) return s.update(tableId, recordId, fields);
+      const r = await call('PATCH', `/${tableId}`, { records: [{ id: recordId, fields }], typecast: true, ...(s ? { returnFieldsByFieldId: true } : {}) });
+      if (s) await s.putBridged(tableId, r?.records ?? []);
     },
     /**
      * Delete one record by ID. Only HQ Content's "Delete this content record" uses it (the Airtable Content
@@ -170,8 +174,9 @@ export function createAirtableClient(o: AirtableOptions) {
      */
     async remove(tableId: string, recordId: string): Promise<void> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Database: not a record id');
-      const s = await pg(tableId); if (s) return s.remove(tableId, recordId);
+      const s = await pg(tableId); if (s && !s.bridged(tableId)) return s.remove(tableId, recordId);
       await call('DELETE', `/${tableId}/${recordId}`);
+      if (s) await s.dropBridged(tableId, recordId);
     },
     /**
      * Add a comment to one record (HQ chat's add_note, 2026-11-30: an internal note that changes no field). Returns the
@@ -179,7 +184,7 @@ export function createAirtableClient(o: AirtableOptions) {
      */
     async comment(tableId: string, recordId: string, text: string): Promise<string> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Database: not a record id');
-      const s = await pg(tableId); if (s) return s.comment(tableId, recordId, text);
+      const s = await pg(tableId); if (s && !s.bridged(tableId)) return s.comment(tableId, recordId, text);
       const r = await call('POST', `/${tableId}/${recordId}/comments`, { text: String(text).slice(0, 10_000) });
       const id = String(r?.id ?? '');
       if (!id) throw new RetryableError('Database: no comment id returned');
@@ -188,14 +193,16 @@ export function createAirtableClient(o: AirtableOptions) {
     /** Remove one comment (undo of add_note). */
     async deleteComment(tableId: string, recordId: string, commentId: string): Promise<void> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId) || !/^com[A-Za-z0-9]{14}$/.test(commentId)) throw new PermanentError('Database: not a record or comment id');
-      const s = await pg(tableId); if (s) return s.deleteComment(tableId, recordId, commentId);
+      const s = await pg(tableId); if (s && !s.bridged(tableId)) return s.deleteComment(tableId, recordId, commentId);
       await call('DELETE', `/${tableId}/${recordId}/comments/${commentId}`);
     },
     /** Update up to 10 records in one call (Airtable's limit). HQ round 2: bulk inbox limits mirror. */
     async updateMany(tableId: string, records: { id: string; fields: Record<string, unknown> }[]): Promise<void> {
       if (records.length > 10) throw new PermanentError('Database: at most 10 records per update');
-      const s = await pg(tableId); if (s) return s.updateMany(tableId, records);
-      if (records.length) await call('PATCH', `/${tableId}`, { records, typecast: true });
+      const s = await pg(tableId); if (s && !s.bridged(tableId)) return s.updateMany(tableId, records);
+      if (!records.length) return;
+      const r = await call('PATCH', `/${tableId}`, { records, typecast: true, ...(s ? { returnFieldsByFieldId: true } : {}) });
+      if (s) await s.putBridged(tableId, r?.records ?? []);
     },
   };
 }

@@ -10,7 +10,7 @@ import { PermanentError } from '../src/errors.js';
 import { parse, evaluate, matches, pushdown, truthy, type Row } from '../src/agentArea/formula.js';
 import { AREA_BY_KEY, areaTable } from '../src/agentArea/spec.js';
 import { AreaStore, normalize, setAgentArea, touchedAt, newRecId } from '../src/agentArea/store.js';
-import { moveTable, moveBack, copyLateRows, areaStatus, checkTable, CHECK_FORMULAS, EVENTS_WRITERS, type RawAt } from '../src/agentArea/move.js';
+import { moveTable, moveBack, copyLateRows, areaStatus, checkTable, checkFormulas, type RawAt } from '../src/agentArea/move.js';
 import { applyAreaLink, areaLinkOk, areaLinkUrl, AREA_LINK } from '../src/agentArea/link.js';
 import { fireText } from '../src/agents/fire.js';
 import { agentFormula, ACTIVITY, AF } from '../src/activity.js';
@@ -257,7 +257,7 @@ test('every formula the engine uses gives the same rows in Postgres as the evalu
   }
   for (const r of (await db.query(`SELECT rec_id, fields, created_time, modified_at FROM agent_area WHERE table_id=$1`, [D.id])).rows) rows.push(row(r.rec_id, r.fields, r.created_time, r.modified_at));
   const formulas = [
-    ...CHECK_FORMULAS.decisions.map((x) => x.formula),
+    ...(await checkFormulas('decisions')).map((x) => x.formula),
     `AND({Emails Record}='${rec(1003)}',OR({Status}='New',{Status}='Waiting'))`, `{Emails Record}='${rec(1000)}'`,
     `AND({Action}='Switch Off n8n Workflows',FIND('"list":"k1"',{Action Input}))`, `OR(RECORD_ID()='${rec(3)}',RECORD_ID()='${rec(9)}')`,
     `AND(OR({Status}='Approved',{Status}='Rejected'),IS_AFTER(LAST_MODIFIED_TIME(),DATEADD(NOW(),-3,'days')))`,
@@ -302,8 +302,9 @@ test('move: copies every row, switches, then copies again what Airtable changed 
   assert.equal(one.origin, 'airtable');
   assert.equal((await moveTable(db, at, 'decisions', { waitMs: 0 })).ok, false, 'already moved');
   assert.equal((await moveTable(db, at, 'nope', { waitMs: 0 })).ok, false);
+  // Events and Emails move bridged (they need the Airtable copy's last full read first).
   const ev = await moveTable(db, new FakeAt(AREA_BY_KEY.get('events')!), 'events', { waitMs: 0 });
-  assert.equal(ev.ok, false); assert.equal(ev.message, EVENTS_WRITERS);
+  assert.equal(ev.ok, false); assert.match(ev.message, /mirror/i);
   const status = await areaStatus(db);
   assert.equal(status.find((x) => x.key === 'decisions')?.state, 'postgres');
   assert.equal(status.find((x) => x.key === 'decisions')?.rows, 6);
@@ -402,7 +403,7 @@ test('check: the same formulas against Airtable and a throw-away Postgres copy; 
   }
   const r = await checkTable(db, at, 'decisions', NOW);
   assert.equal(r.ok, true, JSON.stringify(r.lines.filter((l) => l.onlyAirtable.length || l.onlyPostgres.length)));
-  assert.equal(r.lines.length, CHECK_FORMULAS.decisions.length);
+  assert.equal(r.lines.length, (await checkFormulas('decisions')).length);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM agent_area`)).rows[0].n, 0, 'rolled back');
   // A row Airtable has and the copy does not is reported.
   at.add(rec(99), { [DF.title]: 'only airtable', [DF.status]: 'New' });

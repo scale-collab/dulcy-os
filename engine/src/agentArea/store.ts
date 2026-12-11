@@ -13,8 +13,8 @@
 //     fetched from Airtable once (read-only) instead of failing.
 import { randomBytes } from 'node:crypto';
 import { PermanentError, RetryableError } from '../errors.js';
-import { AREA_BY_ID, areaField, isRecId, type AreaField, type AreaTable } from './spec.js';
-import { fieldsUsed, matches, parse, pushdown, safeId, type Node, type Row } from './formula.js';
+import { AREA_BY_ID, COMPUTED, areaField, isRecId, type AreaField, type AreaTable } from './spec.js';
+import { fieldsUsed, matches, parse, pushdown, safeId, volatileValue, type Node, type Row } from './formula.js';
 
 export interface AreaRecord { id: string; fields: Record<string, unknown>; createdTime?: string }
 export interface ListOpts { byName?: boolean; sortField?: string; sortDesc?: boolean }
@@ -36,12 +36,27 @@ const now0 = () => new Date();
 
 function normValue(t: AreaTable, f: AreaField, v: unknown): unknown | undefined {
   if (v === null || v === undefined) return undefined;
+  if (COMPUTED.has(f.type)) throw new PermanentError(`Database: ${t.name}.${f.name} is worked out by the table (a ${f.type} field) and cannot be written`);
   switch (f.type) {
-    case 'singleLineText': case 'multilineText': case 'url': {
+    case 'checkbox': return v === true || v === 1 || v === 'true' || v === '1' ? true : undefined; // Airtable keeps no "false"
+    case 'date': {
+      if (String(v).trim() === '') return undefined;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(v).trim())) return String(v).trim();
+      const d = v instanceof Date ? v : new Date(String(v));
+      if (Number.isNaN(d.getTime())) throw new PermanentError(`Database: ${t.name}.${f.name} is not a date ("${String(v).slice(0, 40)}")`);
+      return d.toISOString().slice(0, 10);
+    }
+    case 'percent': case 'currency': {
+      if (v === '') return undefined;
+      const n = typeof v === 'number' ? v : Number(String(v).trim());
+      if (!Number.isFinite(n)) throw new PermanentError(`Database: ${t.name}.${f.name} is not a number ("${String(v).slice(0, 40)}")`);
+      return n;
+    }
+    case 'singleLineText': case 'multilineText': case 'url': case 'email': case 'phoneNumber': case 'richText': {
       const s = typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : null;
       if (s === null) throw new PermanentError(`Database: ${t.name}.${f.name} takes text`);
       if (s.length > AREA.maxText) throw new PermanentError(`Database: ${t.name}.${f.name} is too long (${s.length} characters, at most ${AREA.maxText})`);
-      return s === '' ? undefined : f.type === 'singleLineText' ? s.replace(/[\r\n]+/g, ' ') : s;
+      return s === '' ? undefined : f.type === 'singleLineText' || f.type === 'email' || f.type === 'phoneNumber' ? s.replace(/[\r\n]+/g, ' ') : s;
     }
     case 'singleSelect': {
       const s = typeof v === 'object' ? String((v as { name?: unknown }).name ?? '') : String(v);
@@ -124,6 +139,26 @@ export class AreaStore {
     return this.states;
   }
 
+  /** Bridged (step 3): written to Airtable first, Airtable's answer stored here (spec.ts AreaTable.bridge). */
+  bridged(tableId: string): boolean { return AREA_BY_ID.get(tableId)?.bridge === true; }
+
+  /** Airtable's answer to a write on a bridged table, stored as the Postgres row. Airtable already has the write, so a
+   *  failure here is logged, not thrown: the 30-second pull brings the row in. */
+  async putBridged(tableId: string, records: { id?: unknown; fields?: unknown; createdTime?: unknown }[]): Promise<void> {
+    for (const r of records ?? []) {
+      try {
+        await this.putCopied(tableId, { id: String(r.id ?? ''), fields: (r.fields ?? {}) as Record<string, unknown>, ...(r.createdTime ? { createdTime: String(r.createdTime) } : {}) }, 'bridge', true);
+      } catch (e) {
+        console.error(JSON.stringify({ level: 'warn', message: 'bridge: storing Airtable\'s answer failed (the pull brings it in)', table: tableId, rec: String(r.id ?? ''), err: String((e as Error).message ?? e).slice(0, 200) }));
+      }
+    }
+  }
+
+  /** A bridged row deleted in Airtable by the engine. */
+  async dropBridged(tableId: string, recordId: string): Promise<void> {
+    await this.db.query(`DELETE FROM agent_area WHERE table_id=$1 AND rec_id=$2`, [tableId, recordId]).catch(() => undefined);
+  }
+
   /** Is this table served from Postgres now? */
   async routed(tableId: string): Promise<boolean> {
     if (!AREA_BY_ID.has(tableId)) return false;
@@ -153,7 +188,8 @@ export class AreaStore {
     const now = this.now();
     const params: unknown[] = [tableId];
     const pd = pushdown(ast, t, now, params);
-    const readIds = [...new Set([...want, ...used, ...(sortF ? [sortF] : [])].map((f) => f.id))];
+    const vol = this.volatileDeps(t, [...want, ...used]);
+    const readIds = [...new Set([...want, ...used, ...vol.deps, ...(sortF ? [sortF] : [])].map((f) => f.id))];
     params.push(readIds);
     const pick = `(SELECT coalesce(jsonb_object_agg(k, fields->k), '{}'::jsonb) FROM unnest($${params.length}::text[]) k WHERE fields ? k)`;
     const dir = opts.sortDesc ? 'DESC NULLS LAST' : 'ASC NULLS FIRST';
@@ -166,8 +202,31 @@ export class AreaStore {
     const rows: Row[] = r.rows.map((x: any) => ({ id: x.rec_id, createdTime: new Date(x.created_time), modifiedAt: new Date(x.modified_at), fields: x.f ?? {} }));
     const linkName = await this.linkNames(rows, used.filter((f) => f.type === 'multipleRecordLinks'));
     const ctx = { table: t, now, linkName };
+    // NOW()/TODAY() formulas: worked out now (Airtable's stored value is from its last change).
+    for (const row of rows) for (const f of vol.fields) { const v = volatileValue(f, row, ctx); if (v === undefined) delete row.fields[f.id]; else row.fields[f.id] = v; }
     const hit = rows.filter((row) => matches(ast, row, ctx));
     return hit.slice(0, Math.max(1, Math.floor(maxRecords) || 100)).map((row) => this.out(t, row, want, opts.byName));
+  }
+
+  /** The NOW()/TODAY() formula fields among these, and every field they read (other formulas' inputs included). */
+  private volatileDeps(t: AreaTable, fs: AreaField[]): { fields: AreaField[]; deps: AreaField[] } {
+    const out = new Map<string, AreaField>(); const deps = new Map<string, AreaField>();
+    const walk = (f: AreaField) => {
+      if (f.type !== 'formula' || !f.formula || deps.has(f.id)) return;
+      deps.set(f.id, f);
+      for (const name of fieldsUsed(this.formula(f.formula))) { const g = areaField(t, name); if (g) { deps.set(g.id, g); walk(g); } }
+    };
+    for (const f of fs) if (f.type === 'formula' && f.volatile) { out.set(f.id, f); walk(f); }
+    // Volatile inputs (Last Reply Since reads Current Time) are worked out first, in the order they are needed.
+    const order = [...deps.values()].filter((f) => f.type === 'formula' && f.volatile);
+    const sorted: AreaField[] = []; const seen = new Set<string>();
+    const visit = (f: AreaField) => {
+      if (seen.has(f.id)) return; seen.add(f.id);
+      for (const name of fieldsUsed(this.formula(f.formula!))) { const g = areaField(t, name); if (g?.type === 'formula' && g.volatile) visit(g); }
+      sorted.push(f);
+    };
+    order.forEach(visit);
+    return { fields: sorted, deps: [...deps.values()] };
   }
 
   /** Names of linked records (their primary field, from the Airtable copy), for formulas on link fields. */
@@ -209,21 +268,22 @@ export class AreaStore {
   }
 
   /** Copy one Airtable row in as it is (move, catch-up, late rows). Returns false when Postgres already has it. */
-  async putCopied(tableId: string, rec: AreaRecord, origin: 'airtable' | 'pulled' | 'late', overwrite = false): Promise<boolean> {
+  async putCopied(tableId: string, rec: AreaRecord, origin: 'airtable' | 'pulled' | 'late' | 'bridge', overwrite = false): Promise<boolean> {
     const t = this.table(tableId);
     if (!isRecId(rec.id)) return false;
     const fields: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rec.fields ?? {})) {
       const f = areaField(t, k);
       if (!f) continue; // a field added in Airtable later: not part of the agent area
-      try { const n = normValue(t, f, v); if (n !== undefined) fields[f.id] = n; } catch { if (typeof v === 'string' && v) fields[f.id] = v; }
+      if (COMPUTED.has(f.type)) { if (v !== null && v !== undefined && v !== '') fields[f.id] = v; continue; } // Airtable's own value, kept as given
+      try { const n = normValue(t, f, v); if (n !== undefined) fields[f.id] = n; } catch { if (v !== null && v !== undefined && v !== '') fields[f.id] = v; }
     }
     const now = this.now();
     const created = rec.createdTime && !Number.isNaN(Date.parse(rec.createdTime)) ? new Date(rec.createdTime) : now;
     const touched = touchedAt(t, fields, rec.createdTime, now);
     const r = await this.db.query(
       `INSERT INTO agent_area (table_id, rec_id, fields, created_time, modified_at, origin) VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (table_id, rec_id) DO ${overwrite ? `UPDATE SET fields=EXCLUDED.fields, modified_at=EXCLUDED.modified_at, origin=EXCLUDED.origin` : 'NOTHING'}`,
+       ON CONFLICT (table_id, rec_id) DO ${overwrite ? `UPDATE SET fields=EXCLUDED.fields, modified_at=EXCLUDED.modified_at, origin=EXCLUDED.origin${t.lmtField ? ' WHERE agent_area.modified_at <= EXCLUDED.modified_at' : ''}` : 'NOTHING'}`,
       [tableId, rec.id, JSON.stringify(fields), created, touched, origin]);
     return (r.rowCount ?? 0) > 0;
   }
