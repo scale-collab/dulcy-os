@@ -51,7 +51,7 @@ function monthsOf(p: Period): Array<[number, number]> {
 /** "Sep 1 – Nov 30, 2026 (3 months: Sep, Oct, Nov)", "Nov 1 – Nov 30, 2026 (all of November)". */
 export function periodLabel(p: Period): string {
   const [fy, fm, fd] = p.from.split('-').map(Number); const [ty, tm, td] = p.to.split('-').map(Number);
-  const range = `${SHORT[fm - 1]} ${fd}${fy !== ty ? `, ${fy}` : ''} – ${SHORT[tm - 1]} ${td}, ${ty}`;
+  const range = `${SHORT[fm - 1]} ${fd}${fy !== ty ? `, ${fy}` : ''} to ${SHORT[tm - 1]} ${td}, ${ty}`;
   const ms = monthsOf(p);
   if (ms.length === 1) return `${range} (${fd === 1 && td === lastDay(ty, tm) ? `all of ${MONTHS[tm - 1]}` : `part of ${MONTHS[tm - 1]} only`})`;
   return `${range} (${ms.length} months: ${ms.map(([, m]) => SHORT[m - 1]).join(', ')})`;

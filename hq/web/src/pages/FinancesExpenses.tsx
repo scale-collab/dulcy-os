@@ -11,7 +11,7 @@ import { Button, Card, cx, ExtLink, Icon, showToast } from '../ui';
 import { field } from './Users';
 
 /** "$32.50": cents shown, so an edit starts from the exact figure. */
-export const cents = (x: number | null | undefined) => (x === null || x === undefined ? '–' : `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+export const cents = (x: number | null | undefined) => (x === null || x === undefined ? 'n/a' : `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 export const GROUP_LABEL: Record<CostGroup, string> = { client: 'Client operations', business: 'Business operations', personal: 'Personal' };
 
 export function ExpenseList({ block, lines, canEdit, sheetUrl, onChanged, group }: {

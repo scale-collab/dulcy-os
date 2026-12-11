@@ -112,7 +112,7 @@ export function LeadListPage({ id }: { id: string }) {
           {d.ladder && <LadderCard v={d.ladder} />}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[['Companies', l.company.total], ['Usable companies', l.company.good], ['Usable contacts', l.contact.good], ['Verified good', l.verify.good], ['Final direct', l.final.direct], ['Final generic', l.final.generic]].map(([k, v]) => (
-              <div key={String(k)} className="rounded-2xl border border-line bg-surface p-4 shadow-card"><div className="text-xs text-muted">{k}</div><div className="tabular mt-1 text-[22px] font-bold leading-none text-fg">{Number(v) ? num(Number(v)) : '–'}</div></div>
+              <div key={String(k)} className="rounded-2xl border border-line bg-surface p-4 shadow-card"><div className="text-xs text-muted">{k}</div><div className="tabular mt-1 text-[22px] font-bold leading-none text-fg">{Number(v) ? num(Number(v)) : 'n/a'}</div></div>
             ))}
           </div>
           {/* 2026-11-30: "Get phone numbers" also here (it lives with Verification): preview first, then the confirmed press. */}
@@ -187,7 +187,7 @@ export function LeadListPage({ id }: { id: string }) {
           <Card className="p-4 text-sm text-fg-2">
             <Row k="Include">{[l.includeDirect && 'Direct', l.includeGeneric && 'Generic'].filter(Boolean).join(' + ') || 'Neither ticked'}</Row>
             <Row k="Verify result">{l.verify.good || l.verify.risky || l.verify.bad ? `${num(l.verify.good)} good · ${num(l.verify.risky)} risky · ${num(l.verify.bad)} bad` : 'Not run yet'}</Row>
-            <Row k="Final leads">{l.final.leads ? `${num(l.final.leads)} (${num(l.final.direct)} direct, ${num(l.final.generic)} generic)` : '–'}</Row>
+            <Row k="Final leads">{l.final.leads ? `${num(l.final.leads)} (${num(l.final.direct)} direct, ${num(l.final.generic)} generic)` : 'n/a'}</Row>
             <Row k="LeadMagic">{l.useLeadMagic ? 'On (risky direct contacts)' : 'Off'}</Row>
             <p className="mt-2 text-xs text-muted">MillionVerifier first; an email is never paid for twice. Catch-all is not treated as confirmed.</p>
           </Card>

@@ -398,7 +398,7 @@ function SequenceEditor({ d, path, doPath, onDone }: { d: CampaignFieldsP; path:
       <div className="rounded-2xl border border-good/30 bg-good-soft p-4">
         <div className="flex items-start justify-between gap-3">
           <div><h3 className="text-[15px] font-semibold text-fg">Final campaign sequence (what EmailBison gets)</h3>
-            <p className="mt-1 text-sm text-fg-2">Variant A of each step comes from the approved Email 1–4 review copy. Add B/C split-test variants, set the wait, then generate and validate the spintax. Campaign Status becomes Spintax Generated when it is done; Build campaign needs that.</p></div>
+            <p className="mt-1 text-sm text-fg-2">Variant A of each step comes from the approved Email 1 to 4 review copy. Add B/C split-test variants, set the wait, then generate and validate the spintax. Campaign Status becomes Spintax Generated when it is done; Build campaign needs that.</p></div>
           <span className="shrink-0 rounded-full bg-surface px-3 py-1 text-xs font-semibold text-good">Approved copy</span>
         </div>
       </div>
@@ -776,7 +776,7 @@ function ManualQa({ d, doPath, onDone }: { d: ListFieldsP; doPath: string; onDon
       <h3 className="text-[15px] font-semibold text-fg">QA result</h3>
       <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
         {([['Required fields present', d.qa.requiredFields], ['Duplicate check passed', d.qa.duplicateCheck], ['Final schema passed', d.qa.finalSchema], ['Duplicates', String(d.qa.duplicates)], ['Rows needing a fix', String(d.qa.rejected)]] as const).map(([k, v]) => (
-          <div key={k} className="flex justify-between gap-2 border-b border-line py-1"><dt className="text-muted">{k}</dt><dd className="font-medium text-fg">{v || '–'}</dd></div>
+          <div key={k} className="flex justify-between gap-2 border-b border-line py-1"><dt className="text-muted">{k}</dt><dd className="font-medium text-fg">{v || 'n/a'}</dd></div>
         ))}
       </dl>
       {d.qa.summary && <p className="mt-2 whitespace-pre-wrap text-sm text-fg-2">{d.qa.summary}</p>}

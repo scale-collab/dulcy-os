@@ -23,6 +23,7 @@ import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache } from './content.js';
 import { FRAME_PROJECT } from './contentJobs.js';
 import { CF_STORIES, FR, SQ, STORY_FRAMES, STORY_SEQ } from './contentStories.js';
+import { noDashesDeep } from '../noDashes.js';
 
 export const STORY_MODEL = 'gpt-5';
 /** In a sequence's notes once its images have the words placed around the photo, off faces (Alex 2026-12-11). */
@@ -52,13 +53,29 @@ export function storyWeek(date: string): { start: string; end: string } {
  * Educational + talking head. Keyed by weekday (0 = Sunday).
  */
 export const DAY_TYPES: Readonly<Record<number, { type: string; how: string }>> = {
-  1: { type: 'Credibility', how: 'Show why people should trust Alexander: what he has done, built, seen or learned (only what the source says).' },
-  2: { type: 'Value + lifestyle', how: 'Give one practical takeaway people can use today. One middle frame is a lifestyle moment from his life (role Personal / BTS).' },
-  3: { type: 'Educational', how: 'Teach one clear idea, step by step, in plain words.' },
+  1: { type: 'Credibility', how: 'Show, don\'t tell, why people should trust Alexander: a real thing he did, built, saw or a result from running Dulcy (only what the source says). No tips today.' },
+  2: { type: 'Value + lifestyle', how: 'Give one practical tip people can use today. One middle frame is a lifestyle moment from his life (role Personal / BTS).' },
+  3: { type: 'Educational', how: 'Teach how one thing works, step by step, in plain words.' },
   4: { type: 'Mix', how: 'Mix a value frame, a personal frame and a credibility frame around one idea.' },
   6: { type: 'Credibility + CTA', how: 'Show credibility, then end with a clear call to action for the asset.' },
   0: { type: 'Educational + talking head', how: 'Teach one clear idea. Frame 2 is a short line Alexander says to camera (role Personal / BTS, starts with "Talking head:").' },
 };
+/**
+ * The call to action of each day (Alex 2026-12-11: "every single call to action is exactly the same... Reply to get a
+ * guide... keep everything so simple"). A different ask each day of the week; the guide (when the video has one) on
+ * Tue and Sun only, with its own keyword, never "GUIDE". Keyed by weekday (0 = Sunday). Pure.
+ */
+export function dayCta(date: string, o: { title: string; guide: string }): { kind: 'dm' | 'guide' | 'question' | 'video' | 'service'; text: string } {
+  const day = new Date(`${date}T12:00:00Z`).getUTCDay();
+  const guide = { kind: 'guide' as const, text: `Offer the free guide "${o.guide}" in plain words, like you would say it to a friend. Good: "I made a checklist for your next cold email campaign. Want it? Reply CHECKLIST." Bad: "I made a free one-page 'Pre-Launch Checklist Before Any Cold Email Campaign' with these checks." Pick ONE simple keyword that fits the guide (like CHECKLIST, MATH or STEPS), never GUIDE, and return it as "keyword".` };
+  const question = { kind: 'question' as const, text: 'Ask them to reply with their own answer or question, and say you answer every one. Example: "What\'s the hardest part of this for you? Reply and I\'ll answer."' };
+  if (day === 1) return { kind: 'dm', text: 'Invite a DM about their business. Example: "DM me what you sell. I\'ll tell you how I\'d get you more calls."' };
+  if (day === 2) return o.guide ? guide : question;
+  if (day === 3) return question;
+  if (day === 4) return { kind: 'video', text: `Point to the full video "${o.title}" on his YouTube. Example: "Full video on my YouTube. Link in bio."` };
+  if (day === 6) return { kind: 'service', text: 'Dulcy\'s real offer in one simple line: we set up and run cold email that books sales calls for you. Example: "Want us to do this for you? DM me CALLS." No price, guarantee or result that is not in the source.' };
+  return o.guide ? guide : question;
+}
 /** The day type of a story date (YYYY-MM-DD). Pure. */
 export const dayType = (date: string) => DAY_TYPES[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? DAY_TYPES[3];
 
@@ -67,8 +84,9 @@ export const dayType = (date: string) => DAY_TYPES[new Date(`${date}T12:00:00Z`)
  * only `asset`, a real thing. 2026-12-11: each day follows its SOP type, not the video's topic; the video is
  * material; frame 1 is a poll question; no repeat of the days before). Pure.
  */
-export function storyPrompt(o: { count: number; mode: string; framework: string; title: string; brief: string; source: string; asset: string; fix?: string[]; date?: string; recent?: string[] }): string {
+export function storyPrompt(o: { count: number; mode: string; framework: string; title: string; brief: string; source: string; asset: string; guide?: string; fix?: string[]; date?: string; recent?: string[] }): string {
   const day = dayType(o.date ?? '2026-12-16');
+  const cta = dayCta(o.date ?? '2026-12-16', { title: o.title, guide: o.guide ?? '' });
   return [
     'Create an Instagram Story sequence for Alexander Woung. Return strict JSON only.',
     `Use ${o.count} frames. Mode: ${o.mode}. Framework: ${o.framework}.`,
@@ -76,10 +94,13 @@ export function storyPrompt(o: { count: number; mode: string; framework: string;
     'The sequence does NOT have to be about the video below: the video is material to draw ideas, lessons and facts from. Write what fits today\'s story type for business owners who want more sales calls.',
     ...(o.recent?.length ? [`Already covered in the last 4 weeks and this week (newest first): ${o.recent.join(' | ')}. Do not repeat these topics or angles: find a new one.`] : []),
     'FRAME 1 opens a conversation (the SOP: the first story gets the most views). Usually a poll question with two short answers people reply with ("Quick poll: do you write your own cold emails? Reply YES or NO"), or a real question ("If you\'re struggling with cold email right now, what\'s the #1 thing?"), or an invite to DM questions about the topic. Never silly. Role "Hook / Poll", interactive element "Question".',
-    'Follow these rules: keep every frame to 1-2 short sentences or at most 3 bullets; avoid AI-sounding hype; do not hard sell unless mode is Promotional; end with a natural reply or DM call to action.',
+    'Follow these rules: at most 25 words a frame, 1 or 2 short sentences (at most 3 short "•" lines); simple words a 10 year old understands, said the way Alexander talks to a friend; no long titles in quotes; no AI-sounding hype; do not hard sell unless mode is Promotional.',
+    'NO DASHES, EVER (Alex): never write a long dash, a short dash or " - " between words, and never start a line with "-". Use a full stop or a comma.',
+    'Frame 1\'s "cta" is how to answer the question. The middle frames\' "cta" is empty. Only the last frame carries the call to action below; every day of the week asks for something different.',
     'TRUTH RULE: use only facts, numbers, results, examples and stories that are in the source material below. Never invent a number, percentage, result, client, timeframe, price, guarantee or offer (no "$0", "pay nothing", "17 meetings" unless the source says it). If the source has no number for a point, make the point without a number.',
-    `CALL TO ACTION: the only thing you may offer is this real asset: ${o.asset}. Never offer a checklist, template, guide, audit, call or anything else that does not exist. Example: "Full breakdown in the video: link in bio" or "Reply VIDEO and I'll send it".`,
-    'Output shape: {"sequenceTitle":"a short topic name","frames":[{"frameNumber":1,"role":"Hook / Poll","copy":"...","interactiveElement":"Question","cta":"..."}]}',
+    `TODAY'S CALL TO ACTION (last frame): ${cta.text}`,
+    `Never offer anything that does not exist: no template, audit, call or freebie except ${cta.kind === 'guide' ? 'that guide' : `what today's call to action says${o.asset ? ` (the video: ${o.asset})` : ''}`}.`,
+    `Output shape: {"sequenceTitle":"a short topic name",${cta.kind === 'guide' ? '"keyword":"ONEWORD",' : ''}"frames":[{"frameNumber":1,"role":"Hook / Poll","copy":"...","interactiveElement":"Question","cta":"..."}]}`,
     'Allowed roles: Hook / Poll, Context, Proof, Value, Process, Identity, CTA, Personal / BTS. Allowed interactive elements: None, Question, DM Prompt (written in the copy as text: stickers like polls, quizzes and links cannot be added).',
     ...(o.fix?.length ? [`Your last draft used numbers that are not in the source: ${o.fix.join(', ')}. Write it again without them.`] : []),
     `Video: ${o.title}`,
@@ -110,14 +131,15 @@ export function madeUpNumbers(frames: StoryPlanFrame[], source: string): string[
 }
 
 /** The plan OpenAI returned: a title and 4+ frames (cut to count). Pure. */
-export function parseStoryPlan(answer: any, count: number, fallbackTitle: string): { sequenceTitle: string; frames: StoryPlanFrame[] } {
+export function parseStoryPlan(answer: any, count: number, fallbackTitle: string): { sequenceTitle: string; frames: StoryPlanFrame[]; keyword: string } {
   let text = String(answer?.output_text ?? '');
   if (!text) for (const o of Array.isArray(answer?.output) ? answer.output : []) for (const c of Array.isArray(o?.content) ? o.content : []) if (c?.type === 'output_text' && !text) text = String(c.text ?? '');
   let j: any;
-  try { j = JSON.parse(text); } catch { throw new PermanentError('The AI did not return valid story JSON.'); }
+  try { j = noDashesDeep(JSON.parse(text)); } catch { throw new PermanentError('The AI did not return valid story JSON.'); }
   const frames = Array.isArray(j?.frames) ? j.frames.slice(0, count) : [];
   if (frames.length < 4) throw new PermanentError('The generated story plan contains fewer than four frames.');
-  return { sequenceTitle: String(j.sequenceTitle ?? fallbackTitle), frames };
+  const keyword = String(j.keyword ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+  return { sequenceTitle: String(j.sequenceTitle ?? fallbackTitle), frames, keyword: keyword && keyword !== 'GUIDE' ? keyword : '' };
 }
 
 /** The guide Sienna makes from the video for the story CTA (Alex 2026-12-10: "it needs to create the asset to send"). Pure. */
@@ -135,7 +157,7 @@ export interface Guide { title: string; intro: string; points: { heading: string
 export function parseGuide(answer: any, source: string): Guide | null {
   let text = String(answer?.output_text ?? '');
   if (!text) for (const o of Array.isArray(answer?.output) ? answer.output : []) for (const c of Array.isArray(o?.content) ? o.content : []) if (c?.type === 'output_text' && !text) text = String(c.text ?? '');
-  let j: any; try { j = JSON.parse(text); } catch { return null; }
+  let j: any; try { j = noDashesDeep(JSON.parse(text)); } catch { return null; }
   const title = s(j?.title); const intro = s(j?.intro);
   if (!title || madeUpNumbers([{ copy: `${title} ${intro}` }], source).length) return null;
   const points = (Array.isArray(j?.points) ? j.points : []).map((x: any) => ({ heading: s(x?.heading), text: s(x?.text) }))
@@ -389,11 +411,9 @@ export const contentStoryStage: Stage = async (ctx) => {
       }
       break;
     }
-    if (assetUrl) {
-      asset += '. Ask viewers to reply GUIDE to get the link';
-      assetNote = `Guide: "${guideTitle || 'from this video'}" ${assetUrl} (reply GUIDE → send this link).`;
-      await at.update(STORY_SEQ, seqId, { [SQ.asset]: assetUrl });
-    }
+    const guideName = assetUrl ? (guideTitle || asset.match(/"([^"]+)"/)?.[1] || 'the key points from this video') : '';
+    const video = `the full video "${title}" on YouTube${youtube ? ` (${youtube})` : ''}`;
+    if (assetUrl) await at.update(STORY_SEQ, seqId, { [SQ.asset]: assetUrl });
     const want = Number(s(f[SQ.frames]) || 5);
     const count = Math.max(4, Math.min(6, Number.isFinite(want) ? want : 5));
     const date = s(f[SQ.date]).slice(0, 10) || new Date().toISOString().slice(0, 10);
@@ -407,7 +427,7 @@ export const contentStoryStage: Stage = async (ctx) => {
       .map((r) => s(r.fields[SQ.notes]).match(/Topic: "([^"]+)"/)?.[1] ?? '').filter(Boolean).slice(0, 30);
     const write = async (callKey: string, fix?: string[]) => parseStoryPlan(await ctx.paid({
       callKey, provider: 'openai', units: 1,
-      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset, fix, date, recent }), text: { format: { type: 'json_object' } } }, 300_000),
+      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset: video, guide: guideName, fix, date, recent }), text: { format: { type: 'json_object' } } }, 300_000),
       dryRunResult: () => ({}),
     }), count, title);
     // Numbers only from the video: one rewrite, then it stops for Alex (2026-12-10).
@@ -415,6 +435,12 @@ export const contentStoryStage: Stage = async (ctx) => {
     let bad = madeUpNumbers(plan.frames, source);
     if (bad.length) { plan = await write('plan-fix', bad); bad = madeUpNumbers(plan.frames, source); }
     if (bad.length) throw new PermanentError(`The writer used numbers that are not in the video (${bad.join(', ')}), twice. Press Write again, or add a brief.`);
+    // What the last frame asks for, so whoever answers the DMs knows what to send (Alex 2026-12-11: a different ask each day).
+    const cta = dayCta(date, { title, guide: guideName });
+    const guideFail = /^CTA offers the video: /.test(assetNote) ? `${assetNote.replace(/^CTA offers the video: /, 'No guide: ')} ` : '';
+    if (cta.kind === 'guide') assetNote = `Guide: "${guideName}" ${assetUrl} (reply ${plan.keyword || 'the word in the last frame'} → send this link).`;
+    else assetNote = cta.kind === 'dm' ? 'Ask: DM about their business.' : cta.kind === 'question' ? 'Ask: reply with a question.' : cta.kind === 'video' ? 'Ask: watch the full video (link in bio).' : 'Ask: DM CALLS for Dulcy to do it for them.';
+    assetNote = guideFail + assetNote;
     // The photo library: loose photos and every folder's (two levels), all pages.
     const items: FrameItem[] = [];
     const walk = async (id: string, depth: number) => {
@@ -496,7 +522,7 @@ export const contentStoryStage: Stage = async (ctx) => {
         }
       } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v2 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v3 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {

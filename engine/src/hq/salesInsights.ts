@@ -48,8 +48,8 @@ export function periodRanges(today: string): PeriodDef[] {
   return [
     { key: 'month', title: 'This month vs last month', now: { from: `${y}-${pad(m)}-01`, to: today, label: `${LONG[m - 1]} so far` }, prev: { from: `${py}-${pad(pm)}-01`, to: `${py}-${pad(pm)}-${pad(lastDay(py, pm))}`, label: LONG[pm - 1] } },
     h2
-      ? { key: 'half', title: 'Second half vs first half', now: { from: `${y}-07-01`, to: today, label: `Jul–Dec ${y} so far` }, prev: { from: `${y}-01-01`, to: `${y}-06-30`, label: `Jan–Jun ${y}` } }
-      : { key: 'half', title: 'First half vs second half', now: { from: `${y}-01-01`, to: today, label: `Jan–Jun ${y} so far` }, prev: { from: `${y - 1}-07-01`, to: `${y - 1}-12-31`, label: `Jul–Dec ${y - 1}` } },
+      ? { key: 'half', title: 'Second half vs first half', now: { from: `${y}-07-01`, to: today, label: `Jul to Dec ${y} so far` }, prev: { from: `${y}-01-01`, to: `${y}-06-30`, label: `Jan to Jun ${y}` } }
+      : { key: 'half', title: 'First half vs second half', now: { from: `${y}-01-01`, to: today, label: `Jan to Jun ${y} so far` }, prev: { from: `${y - 1}-07-01`, to: `${y - 1}-12-31`, label: `Jul to Dec ${y - 1}` } },
     { key: 'year', title: 'This year vs last year', now: { from: `${y}-01-01`, to: today, label: `${y} so far` }, prev: { from: `${y - 1}-01-01`, to: `${y - 1}-12-31`, label: String(y - 1) } },
   ];
 }

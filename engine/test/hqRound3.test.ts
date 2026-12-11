@@ -34,7 +34,7 @@ test('period picker: month / quarter / year / last 30 / custom, each with the pe
   assert.deepEqual([p('year').prev.from, p('year').prev.to], ['2025-01-01', '2025-12-31']);
   assert.deepEqual([p('last30').now.from, p('last30').prev.from, p('last30').prev.to], ['2026-10-29', '2026-09-29', '2026-10-28']);
   const c = p('custom', '2026-11-10', '2026-11-19');
-  assert.deepEqual([c.now.label, c.prev.from, c.prev.to, c.prev.label], ['11/10–11/19', '2026-10-31', '2026-11-09', 'The 10 days before'], 'dates with slashes');
+  assert.deepEqual([c.now.label, c.prev.from, c.prev.to, c.prev.label], ['11/10 to 11/19', '2026-10-31', '2026-11-09', 'The 10 days before'], 'dates with slashes');
   assert.match((resolvePeriod('custom', TODAY, '2026-11-20', '2026-11-01') as any).error, /after the end/);
   assert.match((resolvePeriod('custom', TODAY, 'x', '2026-11-01') as any).error, /start and an end/);
   assert.match((resolvePeriod('half', TODAY) as any).error, /period must be one of/);
@@ -250,7 +250,7 @@ test('routes: the new sales routes are owner only (members 403, nothing read); t
   const c = await call('/hq/api/sales/close', alex);
   assert.equal(c.status, 200, c.text);
   assert.deepEqual([c.body.period.key, c.body.connected, c.body.ok], ['last30', true, true], 'the pipeline defaults to the last 30 days');
-  assert.deepEqual([c.body.funnel.total, c.body.pipeline.total, c.body.funnel.prev.total], [5, 5, 2], 'created 10/29–11/27 vs 9/29–10/28');
+  assert.deepEqual([c.body.funnel.total, c.body.pipeline.total, c.body.funnel.prev.total], [5, 5, 2], 'created 10/29 to 11/27 vs 9/29 to 10/28');
   assert.ok(closeCalls.every((x) => x.method === 'GET'));
   // Round 9: HQ's own calculator (no sheet), worked backwards from one input.
   const pr = await call('/hq/api/sales/pricing', alex, 'POST', { inputs: { mode: 'meetings', amount: 7 } });

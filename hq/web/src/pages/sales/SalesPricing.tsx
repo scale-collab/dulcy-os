@@ -14,7 +14,7 @@ import type { CalcAverage, CalcLine, CalcResult } from './types';
 
 const money = (v: number): string => (v < 0 ? `-${money(-v)}` : Math.abs(v) < 1 && v ? `$${v.toFixed(4).replace(/0+$/, '')}` : Math.abs(v) < 100 && v % 1 ? `$${v.toFixed(2)}` : usd(v));
 const num = (v: number) => (Math.abs(v) >= 100 || Number.isInteger(v) ? Math.round(v).toLocaleString('en-US') : String(Math.round(v * 10) / 10));
-const show = (l: Pick<CalcLine, 'value' | 'kind'>) => (l.value === null ? '–' : l.kind === 'pct' ? `${Math.round(l.value * 1000) / 10}%` : l.kind === 'money' ? money(l.value) : num(l.value));
+const show = (l: Pick<CalcLine, 'value' | 'kind'>) => (l.value === null ? 'n/a' : l.kind === 'pct' ? `${Math.round(l.value * 1000) / 10}%` : l.kind === 'money' ? money(l.value) : num(l.value));
 /** A typed rate: "60" or "60%" = 0.6 (a value at or under 1 is taken as a fraction). */
 const rateIn = (t: string) => { const x = Number(t.replace(/[%\s]/g, '')); return Number.isFinite(x) ? (x > 1 ? x / 100 : x) : NaN; };
 const pctOut = (x: number) => String(Math.round(x * 1000) / 10);

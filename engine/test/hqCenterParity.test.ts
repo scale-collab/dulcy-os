@@ -66,7 +66,7 @@ test('the Campaign Center\'s Variant parser, sequence refresh, approval reading,
   assert.equal(r.update[CC.variants[0]], '2');
   assert.equal(seqField(1, 1).body, CAMPAIGN_FIELDS['Campaign Body 1 Version 1'], 'the screen\'s name order');
   assert.throws(() => sequenceFromReview({ [CC.review[0].subject]: 'Variant 1\na\nVariant 2\nb', [CC.review[0].body]: 'Variant 1\nx\nVariant 2\ny\nVariant 3\nz' }), /2 labelled subjects but 3 labelled bodies/);
-  assert.throws(() => sequenceFromReview({}), /No approved Email 1–4 review copy/);
+  assert.throws(() => sequenceFromReview({}), /No approved Email 1 to 4 review copy/);
   assert.deepEqual(approvalOf({ [CC.clientFeedback]: ['Approve Campaign'] }), { byDulcy: false, approved: true, changes: false, decision: 'Approve Campaign' });
   assert.equal(approvalOf({ [CC.clientFeedback]: 'Request Changes' }).changes, true);
   assert.equal(approvalOf({ [CC.approvalSource]: 'Internal approval exception', [CC.clientFeedback]: 'Approve Campaign' }).approved, false);

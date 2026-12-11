@@ -50,7 +50,7 @@ test('package: from the contract text, Alex\'s own number wins, else the default
   assert.equal(packageFromText('Monthly retainer, cold email'), null);
   const def = packageOf(null, { domains: null, inboxes: null, source: '' });
   assert.deepEqual([def.domains, def.inboxes, def.isDefault], [DEFAULT_PACKAGE.domains, DEFAULT_PACKAGE.inboxes, true]);
-  assert.match(def.source, /default 50 domains \/ 100 inboxes — confirm/);
+  assert.match(def.source, /default 50 domains \/ 100 inboxes, confirm/);
   const alex = packageOf({ package_domains: 30, package_inboxes: 60, package_source: 'set by Alex in HQ', package_by: 'Alex' }, { domains: 40, inboxes: 80, source: 'contract' });
   assert.deepEqual([alex.domains, alex.isDefault], [30, false]);
   assert.equal(packageLine('Domains: 40\nand hurry'), 40);

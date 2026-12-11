@@ -211,10 +211,10 @@ export function stepBody(steps: StepDone[]): string {
   if (!list.length) return '';
   const nums = [...new Set(list.map((x) => x.step).filter((x): x is number => typeof x === 'number' && x > 0))].sort((a, b) => a - b);
   const of = list[0].of;
-  const head = !nums.length ? 'Done' : nums.length === 1 ? `Step ${nums[0]}/${of} done` : `Steps ${nums[0]}–${nums[nums.length - 1]}/${of} done`;
+  const head = !nums.length ? 'Done' : nums.length === 1 ? `Step ${nums[0]}/${of} done` : `Steps ${nums[0]} to ${nums[nums.length - 1]}/${of} done`;
   const labels = [...new Set(list.map((x) => x.label))].join(', ');
   const last = list[list.length - 1];
-  const tail = last.next ? ` · next: ${last.next.text}${last.next.alex ? ' — ready for your approval' : ''}`
+  const tail = last.next ? ` · next: ${last.next.text}${last.next.alex ? ', ready for your approval' : ''}`
     : last.kind === 'campaign.launch' ? ' · it is live' : '';
   return `${head}: ${labels}${tail}`;
 }

@@ -56,7 +56,7 @@ export const CLOSED_GIVE_UP_MS = 6 * 3_600_000;
 export const MAX_ATTEMPTS = 3;
 /** A Claude reviser that started this long ago without finishing may be retried. */
 const RECLAIM_MS = 2 * 60_000;
-export const NO_REVISION = 'No revision came back — approve, reject or ask again.';
+export const NO_REVISION = 'No revision came back. Approve, reject or ask again.';
 
 export type CardSnap = Pick<DecisionCard, 'title' | 'agent' | 'client' | 'pile' | 'issue' | 'checked' | 'fix' | 'details' | 'action' | 'created'>;
 export interface RevisionRow {
@@ -104,7 +104,7 @@ export async function workingRevision(db: Db, rec: string): Promise<RevisionRow 
 /** The line under the bar. Pure. */
 export function revisionNote(r: Pick<RevisionRow, 'state' | 'agent' | 'error' | 'kind'>): string {
   if (r.state === 'working') return `${r.agent || 'The agent'} is making the changes…`;
-  if (r.state === 'failed') return `The revision failed${r.error ? ` (${oneLine(r.error, 160)})` : ''} — approve, reject or ask again.`;
+  if (r.state === 'failed') return `The revision failed${r.error ? ` (${oneLine(r.error, 160)})` : ''}. Approve, reject or ask again.`;
   if (r.state === 'timeout') return NO_REVISION;
   return 'Revised.';
 }

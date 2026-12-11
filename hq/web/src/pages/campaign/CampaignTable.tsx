@@ -20,7 +20,7 @@ import { cx, go, Icon, Pill, showToast } from '../../ui';
 import { ConfirmSheet, num, slash } from './shared';
 import { NEED, Steps } from './bits';
 
-const DASH = '—';
+const DASH = 'n/a';
 const pct2 = (x: number) => `${Number.isInteger(x) ? x : x.toFixed(2)}%`;
 const per = (x: number | null | undefined) => (x === null || x === undefined ? DASH : `1 / ${num(x)}`);
 const RATING_CLS: Record<KpiRating, string> = {
@@ -34,7 +34,7 @@ export function KpiPill({ rating }: { rating: KpiRating | null | undefined }) {
 }
 
 /** A count with its rate under it and its pill: "263" / "(8.06%)" / Good. */
-function RateCell({ c, big, on = true }: { c: KpiCell | undefined; big?: boolean; /** false = nothing sent yet: every part is "—". */ on?: boolean }) {
+function RateCell({ c, big, on = true }: { c: KpiCell | undefined; big?: boolean; /** false = nothing sent yet: every part is "n/a". */ on?: boolean }) {
   if (!on) return <span className={cx('tabular font-semibold leading-tight text-faint', big ? 'text-lg' : 'text-[15px]')}>{DASH}</span>;
   return (
     <div className="flex flex-col items-start gap-1">

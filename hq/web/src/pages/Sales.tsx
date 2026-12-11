@@ -43,7 +43,7 @@ const when = (iso: string) => (iso ? slashDate(iso) : '');
 type View = 'action' | 'hot' | 'numbers' | 'pipeline' | 'pricing' | 'contracts';
 const VIEWS: { key: View; label: string; short?: string }[] = [{ key: 'action', label: 'Needs action', short: 'Action' }, { key: 'hot', label: 'Hottest' }, { key: 'numbers', label: 'Numbers' }, { key: 'pipeline', label: 'Pipeline' }, { key: 'contracts', label: 'Contracts' }, { key: 'pricing', label: 'Pricing' }];
 const viewPath = (v: View, days: number) => (v === 'action' ? 'sales' : v === 'pipeline' ? `sales/${v}${days === 90 ? '/90' : ''}` : `sales/${v}`);
-const pctText = (r: SalesRate) => (r.pct == null ? '–' : `${r.pct}%`);
+const pctText = (r: SalesRate) => (r.pct == null ? 'n/a' : `${r.pct}%`);
 /** Old SignWell / PandaDoc agreements still count; the tool name is history, not a link. */
 const toolLabel = (tool: string) => (tool === 'Dulcy Sign' ? 'Dulcy Sign' : 'Old agreement');
 
@@ -125,7 +125,7 @@ function SalesHome({ view, days }: { view: View; days: 30 | 90 }) {
  *  meetings booked, show rate, close rate, revenue signed. Percentages are the headline, counts underneath.
  *  Round 5: the "<month> so far vs <last>" line is gone; Cole's take sits above the row instead. */
 function KeyNumbers({ now, last, onNumbers }: { now: SalesMonth; last: SalesMonth; onNumbers?: boolean }) {
-  const p = (r?: SalesRate) => (r?.pct === null || r?.pct === undefined ? '–' : `${Math.round(r.pct)}%`);
+  const p = (r?: SalesRate) => (r?.pct === null || r?.pct === undefined ? 'n/a' : `${Math.round(r.pct)}%`);
   const prev = last.label.slice(0, 3);
   const tiles: { label: string; v: string; unit?: string; up: number | null; sub: string }[] = [
     { label: 'Meetings booked', v: String(now.booked), up: now.booked - last.booked, sub: `${prev}: ${last.booked}` },

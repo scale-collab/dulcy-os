@@ -208,7 +208,7 @@ function CampaignList({ d, plans, view, client, canAct, onChanged }: { d: Campai
       <PhaseLegend phases={d.phases ?? []} />
       <p className="mt-4 text-xs leading-5 text-muted">
         Read and the engine, read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Replies and bounces are % of leads contacted, interested % of replies,
-        meetings % of interested (the Campaigns formulas). Pills use the old Campaign Center's bands; — = not known yet. Bounce watch over {d.limits.watch}% · pause over {d.limits.pause}% ·
+        meetings % of interested (the Campaigns formulas). Pills use the old Campaign Center's bands; n/a = not known yet. Bounce watch over {d.limits.watch}% · pause over {d.limits.pause}% ·
         agency: 1 interested per {d.agencyPerInterested?.toLocaleString('en-US') ?? 'UNKNOWN'} emails, 1 meeting per {d.agencyPerMeeting?.toLocaleString('en-US') ?? 'UNKNOWN'} emails.
       </p>
     </>

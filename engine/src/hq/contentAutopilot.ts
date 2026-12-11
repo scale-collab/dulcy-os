@@ -24,6 +24,7 @@ import {
   recordingSynced, runContentAction, shortJob, videoApproved, type Rec,
 } from './contentActions.js';
 import { JF, contentEngineOn, contentJobActive, startContentJob, usesDavinci } from './contentJobs.js';
+import { completeScheduledVideos } from './contentCenter.js';
 
 /** The autopilot runs: the engine is on (CONTENT_ENGINE=on + Airtable key) and CONTENT_AUTOPILOT is not off. */
 export function autopilotOn(cfg: Pick<Config, 'contentEngine' | 'airtableApiKey'> & { contentAutopilot?: boolean }): boolean {
@@ -463,6 +464,8 @@ export async function autopilotTick(db: Db, cfg: Config, now = Date.now()): Prom
     out.videos++;
     await autopilotClipsAndPosts({ at, db, cfg, now }, row.id).catch(() => '');
   }
+  // (c) Videos whose posts are all scheduled are marked complete, so they leave the Content list (Alex 2026-12-11).
+  await completeScheduledVideos(at, db).catch(() => 0);
   return out;
 }
 

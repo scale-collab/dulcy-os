@@ -98,7 +98,7 @@ function verifiedAutomationQueue(row: CompletionRow, parentId: string, now: numb
   } catch { return false; }
 }
 export function distributionCompletion(input: CompletionInput) {
-  const result = { complete: false, scheduled: 0, published: 0, automationQueued: 0, total: input.requiredIds.length, reason: '' };
+  const result = { complete: false, scheduled: 0, published: 0, automationQueued: 0, redditByGpt: 0, total: input.requiredIds.length, reason: '' };
   const fail = (reason: string) => ({ ...result, reason });
   if (!completionUrl(input.finalAssetUrl) || !completionUrl(input.youtubeUrl)) return fail('Finished video or YouTube destination is missing.');
   const longFormReady = input.publishingStatus === 'Published' || (input.publishingStatus === 'Scheduled' && Number.isFinite(Date.parse(input.publishDate)));
@@ -121,12 +121,16 @@ export function distributionCompletion(input: CompletionInput) {
     if (row.status === 'Published' && completionUrl(row.postUrl)) { result.published++; continue; }
     if (row.status === 'Scheduled' && row.approval === 'Approved' && Number.isFinite(Date.parse(row.scheduledAt))) { result.scheduled++; continue; }
     if (verifiedAutomationQueue(row, input.id, input.now)) { result.automationQueued++; continue; }
+    // Reddit (Alex 2026-12-11): his ChatGPT posts it from Airtable once it is approved the day after the video goes live,
+    // so a Reddit draft waiting for that does not keep the video open ("when we schedule everything, then the post moves
+    // to being completed. It shouldn't have to wait until the day it actually goes live").
+    if (row.platform === 'Reddit' && /^(Draft|)$/.test(row.status) && /^(Needs Review|Approved|)$/.test(row.approval)) { result.redditByGpt++; continue; }
     return fail(row.platform === 'Reddit' ? 'Reddit queue verification is missing, expired or changed.' : 'A required output still needs a verified schedule or published URL.');
   }
   return { ...result, complete: true, reason: '' };
 }
 export const completionDetail = (v: ReturnType<typeof distributionCompletion>) =>
-  `${v.scheduled} scheduled, ${v.published} published${v.automationQueued ? `, ${v.automationQueued} Reddit queued via automation (not natively scheduled or published)` : ''}. Individual publication statuses remain unchanged.`;
+  `${v.scheduled} scheduled, ${v.published} published${v.automationQueued ? `, ${v.automationQueued} Reddit queued via automation (not natively scheduled or published)` : ''}${v.redditByGpt ? `, ${v.redditByGpt} Reddit posted by your ChatGPT the day after the video goes live` : ''}. Individual publication statuses remain unchanged.`;
 
 /** The settings panel's input clamps, then its save rule (Alex Woung: 2 videos a week, 2 days apart, fixed). Pure. */
 export function clampSettings(ch: Channel, x: Record<string, unknown>, current: CcChannelSettings): CcChannelSettings {
@@ -295,6 +299,47 @@ export function shortClipOf(x: AirtableRecord): ShortClip {
     transcript: (s(c?.final?.transcript) || s(f[PF.clipTranscript])).slice(0, 6000),
   };
 }
+const COMPLETION_READ = [CF.title, XF.finalAssetUrl, XF.youtubeUrl, XF.publishingStatus, XF.publishDate, XF.distributionRecords, XF.distributionChannels, XF.distributionStatus];
+/**
+ * The Content Center's "distribution complete" check, from the video's own Content Distribution rows (fresh), and the
+ * mark: once it passes, Distribution Status "Published", logged, never un-set (2026-12-06 bug check: nothing ever set it).
+ * Runs when the video's panel opens and, since 2026-12-11, on Sienna's 15-minute tick (completeScheduledVideos), so a
+ * video leaves the "to do" list as soon as everything is scheduled (Alex: "when we schedule everything, then the post
+ * moves to being completed. It shouldn't have to wait until the day it actually goes live").
+ */
+export async function completeIfDone(at: Pick<HqAirtable, 'get' | 'list'> & Partial<Pick<HqAirtable, 'update'>>, db: Db, id: string, fields?: Record<string, unknown>, by = 'HQ') {
+  const f = fields ?? (await at.get(CONTENT, id, COMPLETION_READ))?.fields ?? {};
+  const required = ids(f[XF.distributionRecords]);
+  const distRows = required.length
+    ? (await at.list(DISTRIBUTION, `OR(${required.slice(0, 100).map((x) => `RECORD_ID()='${x}'`).join(',')})`, [DF.parent, DF.platform, DF.outputType, DF.title, DF.body, DF.media, DF.channel, DF.approval, DF.publishing, DF.scheduledAt, DF.postUrl, PF.queueReceipt], 100))
+    : [];
+  const completion = distributionCompletion({
+    id, finalAssetUrl: s(f[XF.finalAssetUrl]), youtubeUrl: s(f[XF.youtubeUrl]), publishingStatus: s(f[XF.publishingStatus]), publishDate: s(f[XF.publishDate]),
+    requiredIds: Array.isArray(f[XF.distributionRecords]) ? (f[XF.distributionRecords] as unknown[]).map((x: any) => (typeof x === 'string' ? x : x?.id)) : [],
+    channels: Array.isArray(f[XF.distributionChannels]) ? (f[XF.distributionChannels] as unknown[]).map(s) : [], now: Date.now(),
+    rows: distRows.map((x) => ({ id: x.id, platform: s(x.fields[DF.platform]), outputType: s(x.fields[DF.outputType]), title: s(x.fields[DF.title]), body: s(x.fields[DF.body]), media: s(x.fields[DF.media]),
+      account: s(x.fields[DF.channel]), approval: s(x.fields[DF.approval]), status: s(x.fields[DF.publishing]), scheduledAt: s(x.fields[DF.scheduledAt]), postUrl: s(x.fields[DF.postUrl]),
+      parentIds: ids(x.fields[DF.parent]), queueReceipt: s(x.fields[PF.queueReceipt]) })),
+  });
+  let completedNow = false;
+  if (completion.complete && at.update && s(f[XF.distributionStatus]) !== 'Published') {
+    await at.update(CONTENT, id, { [XF.distributionStatus]: 'Published' });
+    await log(db, by, 'distribution_complete', id, s(f[CF.title]), [{ field: 'Distribution Status', from: s(f[XF.distributionStatus]), to: 'Published' }]);
+    _resetContentCache();
+    completedNow = true;
+  }
+  return { completion, completedNow };
+}
+/**
+ * Sienna's tick (2026-12-11): videos on YouTube (live or scheduled) whose posts are made but not marked complete get the
+ * check above, at most 40 a pass. Returns how many were marked complete.
+ */
+export async function completeScheduledVideos(at: Pick<HqAirtable, 'get' | 'list' | 'update'>, db: Db): Promise<number> {
+  const rows = await at.list(CONTENT, `AND({YouTube URL}!='',OR({Publishing Status}='Scheduled',{Publishing Status}='Published'),{Distribution Status}!='Published',IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-90,'days')))`, COMPLETION_READ, 60);
+  let n = 0;
+  for (const r of rows.filter((x) => ids(x.fields[XF.distributionRecords]).length).slice(0, 40)) if ((await completeIfDone(at, db, r.id, r.fields, 'Sienna').catch(() => null))?.completedNow) n++;
+  return n;
+}
 /**
  * GET /content/items/<rec>: the round-5 detail plus what the Content Center's panel also shows: the clips
  * shortlist and the OpusClip project link, the previous thumbnail, the channel, the dates, the channel's
@@ -309,28 +354,7 @@ export async function contentItemFull(at: Pick<HqAirtable, 'get' | 'list'> & Par
     at.list(SETTINGS, 'TRUE()', SETTINGS_READ, 20),
   ]);
   const f = extra?.fields ?? {};
-  // The Content Center's "distribution complete" check, from the video's own Content Distribution rows (fresh).
-  const required = ids(f[XF.distributionRecords]);
-  const distRows = required.length
-    ? (await at.list(DISTRIBUTION, `OR(${required.slice(0, 100).map((x) => `RECORD_ID()='${x}'`).join(',')})`, [DF.parent, DF.platform, DF.outputType, DF.title, DF.body, DF.media, DF.channel, DF.approval, DF.publishing, DF.scheduledAt, DF.postUrl, PF.queueReceipt], 100))
-    : [];
-  const completion = distributionCompletion({
-    id, finalAssetUrl: s(f[XF.finalAssetUrl]), youtubeUrl: s(f[XF.youtubeUrl]), publishingStatus: s(f[XF.publishingStatus]), publishDate: s(f[XF.publishDate]),
-    requiredIds: Array.isArray(f[XF.distributionRecords]) ? (f[XF.distributionRecords] as unknown[]).map((x: any) => (typeof x === 'string' ? x : x?.id)) : [],
-    channels: Array.isArray(f[XF.distributionChannels]) ? (f[XF.distributionChannels] as unknown[]).map(s) : [], now: Date.now(),
-    rows: distRows.map((x) => ({ id: x.id, platform: s(x.fields[DF.platform]), outputType: s(x.fields[DF.outputType]), title: s(x.fields[DF.title]), body: s(x.fields[DF.body]), media: s(x.fields[DF.media]),
-      account: s(x.fields[DF.channel]), approval: s(x.fields[DF.approval]), status: s(x.fields[DF.publishing]), scheduledAt: s(x.fields[DF.scheduledAt]), postUrl: s(x.fields[DF.postUrl]),
-      parentIds: ids(x.fields[DF.parent]), queueReceipt: s(x.fields[PF.queueReceipt]) })),
-  });
-  // Marks the video complete by itself (2026-12-06 bug check: nothing ever set Distribution Status "Published", so no
-  // video reached "complete"). Once the check passes: Distribution Status Published, logged. Never un-sets it.
-  let completedNow = false;
-  if (completion.complete && at.update && s(f[XF.distributionStatus]) !== 'Published') {
-    await at.update(CONTENT, id, { [XF.distributionStatus]: 'Published' });
-    await log(db, by, 'distribution_complete', id, s(f[CF.title]), [{ field: 'Distribution Status', from: s(f[XF.distributionStatus]), to: 'Published' }]);
-    _resetContentCache();
-    completedNow = true;
-  }
+  const { completion, completedNow } = await completeIfDone(at, db, id, f, by);
   const channel = s(f[CF.channel]);
   const set = ccSettingsOf(settingsRows).settings[isChannel(channel) ? channel : 'Alex Woung'];
   const clipIds = ids(f[XF.clips]);

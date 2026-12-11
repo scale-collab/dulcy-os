@@ -141,7 +141,7 @@ export async function planBooking(cfg: Pick<Config, 'calendarUrl' | 'calendarRea
   if (!st || st.status !== 'Connected') return { kind: 'manual', start: pick.start, tz, label, long, why: 'this client has no connected calendar', reconnect: true };
   const free = await slotIsFree(cfg, wsRec, pick.start, fetchImpl);
   if (free === false) return { kind: 'retime', why: 'it is already taken on the client\'s calendar (checked live)', label };
-  if (!st.canBook) return { kind: 'manual', start: pick.start, tz, label, long, why: 'the client\'s calendar can\'t book yet: it was connected before booking existed, or without the booking permission (Connected – reconnect to allow booking)', reconnect: true };
+  if (!st.canBook) return { kind: 'manual', start: pick.start, tz, label, long, why: 'the client\'s calendar can\'t book yet: it was connected before booking existed, or without the booking permission (Connected to reconnect to allow booking)', reconnect: true };
   if (!cfg.calendarBookerToken) return { kind: 'manual', start: pick.start, tz, label, long, why: 'booking is not switched on on the engine (CALENDAR_BOOKER_TOKEN)', reconnect: false };
   if (free === null) return { kind: 'manual', start: pick.start, tz, label, long, why: 'the client\'s calendar could not be checked just now', reconnect: false };
   return { kind: 'book', start: pick.start, tz, label, long, provider: st.provider ?? '', offered: pick.offered };

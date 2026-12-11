@@ -94,7 +94,7 @@ export function KpiBox({ c, owner, id, reload }: { c: Client; owner: boolean; id
       </div>
       {!editing ? (
         <div className="mt-2 space-y-1.5 text-sm">
-          <div className="flex flex-wrap items-center gap-2"><span className="tabular text-[22px] font-bold text-fg">{self ? (k.interested ?? '–') : (k.meetings ?? '–')}</span>{from(self ? k.interestedFrom : k.meetingsFrom)}</div>
+          <div className="flex flex-wrap items-center gap-2"><span className="tabular text-[22px] font-bold text-fg">{self ? (k.interested ?? 'n/a') : (k.meetings ?? 'n/a')}</span>{from(self ? k.interestedFrom : k.meetingsFrom)}</div>
           <div className="text-fg-2">{k.line}</div>
           {self && <div className="text-xs text-muted">The client answers its own replies, so HQ judges it on interested leads: meetings KPI ÷ the book rate ({Math.round(k.bookRate * 100)}%), unless a target is set by hand.</div>}
         </div>

@@ -163,7 +163,7 @@ Market sophistication sets how much you explain: "If you talk to a Level 4 marke
 5. One CTA, low friction, answerable in one word. [RULES 2026-11-25] [2h L1013]
 6. No call ask unless the plan says it is the only logical next step. Bounced phrases: book a call / time / meeting, hop on a call, 15/20/30 minutes, calendar link, schedule a call or meeting, jump on a call, quick call, grab some time. [RULES 2026-11-25] [Engine]
 7. No links, images or attachments; no "http", "www", ".com" or ".io" in the body. [Engine] [data: links 0.54 vs 1.77/1k]
-8. No semicolons. No em or en dashes: write " - ". [Engine] [2h §1.8]
+8. No semicolons. No dashes of any kind, not even " - " (Alex 2026-12-11): use a comma or a full stop. [Engine] [2h §1.8]
 9. Banned: "this isn't just", "it's not just", "following up", "just checking in", "circling back", "bumping this", "hope this finds you". [Engine] [2h §1.8]
 10. Variables: {FIRST_NAME}, {COMPANY}, plus **at most 2 custom per-company variables Scribe defines itself** (`custom_variables`: name, what to find, fallback). The engine enriches the list with them before QA, so use one when it makes the opener concrete ({KEYWORD}, {HERO_PRODUCT}, the strongest 2026 openers). Only facts a web lookup finds reliably; the fallback must read right in the sentence ("your products"). On a rewrite the list is already enriched: keep the same variables. Never spin a variable. [RULES 2026-11-17, 2026-11-21, 2026-11-24] [Engine]
 11. No spintax, no signature, no P.S. [RULES 2026-11-17] [Alex, chat 2026-11-25]

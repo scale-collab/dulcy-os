@@ -190,7 +190,7 @@ test('urgent text format, every type: who / what, "• " items, "Details in HQ: 
   assert.equal(texts.ready_to_sign, `Echo: Ready to sign\n\n• Jane Doe at Acme says they are ready to sign and want to get started\n• They need the contract and onboarding next\n\nDetails in HQ: ${link}`);
   assert.ok(texts.meeting_today.includes('• Get ready for the call\n'), 'the dangling "and" is dropped');
   // Alex's example, exactly.
-  assert.equal(texts.bounce, 'Atlas: 1 campaign auto-paused for bounces over 4%:\n\n• MJJ Brilliant — US Jewelry Retailers, Wholesale Repair Overflow Fit (604): 6.61%\n\nDetails in HQ: https://hq.dulcy.io/#/report/42');
+  assert.equal(texts.bounce, 'Atlas: 1 campaign auto-paused for bounces over 4%:\n\n• MJJ Brilliant · US Jewelry Retailers, Wholesale Repair Overflow Fit (604): 6.61%\n\nDetails in HQ: https://hq.dulcy.io/#/report/42');
   assert.match(phoneText({ head: 'X', items: [], link: 'https://hq.dulcy.io/#/today', linkLabel: 'Details in HQ' }), /^X\n\nDetails in HQ: /);
 });
 
@@ -218,7 +218,7 @@ test('bounce report with real emoji: only the paused section counts; "not paused
   const many = Array.from({ length: 14 }, (_, i) => ({ client: `Client ${i + 1}`, name: `Campaign number ${i + 1}, Direct Offer`, id: String(600 + i), bounce: `${5 + i / 10}` }));
   const t = listText('Atlas', pausedList(many), 'https://hq.dulcy.io/#/report/9');
   assert.equal(t.split('\n').filter((l) => l.startsWith('• ')).length, 14);
-  assert.ok(t.startsWith('Atlas: 14 campaigns auto-paused for bounces over 4%:\n\n• Client 1 — Campaign number 1, Direct Offer (600): 5%'));
+  assert.ok(t.startsWith('Atlas: 14 campaigns auto-paused for bounces over 4%:\n\n• Client 1 · Campaign number 1, Direct Offer (600): 5%'));
   assertCleanText(t, '14 paused');
   assert.ok(spokenCampaign(many[0]).length < 120, 'the call stays short');
   // Too long for one text: as many as fit, then "+N more in HQ", never past ~1,500 characters.
@@ -385,6 +385,6 @@ test('urgent bounce text to Alex lists every paused campaign (the call stays sho
   assert.equal(r.sms, 'sent');
   const text = sent.find((s) => s.kind === 'sms')!;
   assert.equal(text.to, ALEX);
-  assert.equal(text.body, 'Atlas: 3 campaigns auto-paused for bounces over 4%:\n\n• MJJ Brilliant — US Jewelry Retailers, Wholesale Repair Overflow Fit (604): 6.61%\n• GMG — Home Direct (643): 4.7%\n• Bolt Legal — Law Firms (650): 5.1%\n\nDetails in HQ: https://hq.test.local/#/report/77');
+  assert.equal(text.body, 'Atlas: 3 campaigns auto-paused for bounces over 4%:\n\n• MJJ Brilliant · US Jewelry Retailers, Wholesale Repair Overflow Fit (604): 6.61%\n• GMG · Home Direct (643): 4.7%\n• Bolt Legal · Law Firms (650): 5.1%\n\nDetails in HQ: https://hq.test.local/#/report/77');
   assertCleanText(text.body, 'bounce text');
 });

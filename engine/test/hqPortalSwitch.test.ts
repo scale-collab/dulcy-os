@@ -314,7 +314,7 @@ test('never auto-linked: free mail, two clients, an inactive client, an unknown 
   // To-do: one item per held request, owner only; no push at all.
   const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:'));
   assert.equal(items.length, held.length);
-  assert.ok(items.some((i) => i.title === 'Pat Smith from hats.com asked for a portal account — no match in the portal users: check who they are'), items.map((i) => i.title).join('\n'));
+  assert.ok(items.some((i) => i.title === 'Pat Smith from hats.com asked for a portal account. No match in the portal users: check who they are'), items.map((i) => i.title).join('\n'));
   assert.ok(items.every((i) => i.action?.href === 'users'));
   assert.equal((await pushes()).length, 0, 'no phone push');
   await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
@@ -415,7 +415,7 @@ test('SMTP set up (2026-11-30): the code goes by SMTP, not Close; the right code
     assert.equal(await linkedTo('kim@boltlegal.com'), null);
     assert.equal(outbox.length, 0, 'no silent fall back to Close');
     const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:'));
-    assert.deepEqual(items.map((i) => i.title), ['Pat Smith from boltlegal.com asked for a portal account — link to Bolt Legal']);
+    assert.deepEqual(items.map((i) => i.title), ['Pat Smith from boltlegal.com asked for a portal account. Link to Bolt Legal']);
     const log = errs.join('\n');
     assert.match(log, /portal code email not sent.*"via":"smtp".*EAUTH: Invalid login: 535/);
     assert.ok(!log.includes(PASS), 'the password is never logged');
@@ -454,7 +454,7 @@ test('no Close (or a send that fails): never auto-linked; held with one To-do it
   assert.equal(s2.status, 200);
   assert.equal(await linkedTo('kim@boltlegal.com'), null);
   const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:'));
-  assert.deepEqual(items.map((i) => i.title).sort(), ['Pat Smith from boltlegal.com asked for a portal account — link to Bolt Legal', 'Pat Smith from twentywest.com asked for a portal account — link to Twenty West Media']);
+  assert.deepEqual(items.map((i) => i.title).sort(), ['Pat Smith from boltlegal.com asked for a portal account. Link to Bolt Legal', 'Pat Smith from twentywest.com asked for a portal account. Link to Twenty West Media']);
   // A sign-up still waiting for its code is not on Alex's list.
   closeDown = false;
   await signup('new@twentywest.com', { host: PORTAL_HOST });
@@ -483,7 +483,7 @@ test('forgot password: a code by email, then a new password and signed in (no To
   closeDown = true;
   const f2 = await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com' } });
   assert.equal(f2.body.code, undefined);
-  assert.deepEqual((await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:reset:')).map((i) => i.title), ['Pat Smith (Twenty West Media) asked for a new portal password — send a link']);
+  assert.deepEqual((await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:reset:')).map((i) => i.title), ['Pat Smith (Twenty West Media) asked for a new portal password. Send a link']);
   assert.equal((await pushes()).length, 0);
   closeDown = false;
   // A held request (verified, no match) linked by hand → a Portal Users row (name, email, client only).
@@ -604,8 +604,8 @@ test('client booking links: "Talk with Alexander" and "Sales Training with Alexa
 });
 
 test('the To-do line for each kind of ask; website domains', () => {
-  assert.equal(portalAskText({ kind: 'request', name: 'Pat', email: 'pat@acme.com', client: 'Acme' }), 'Pat from acme.com asked for a portal account — link to Acme');
-  assert.equal(portalAskText({ kind: 'reset', name: 'Pat', email: 'pat@acme.com', client: 'Acme' }), 'Pat (Acme) asked for a new portal password — send a link');
+  assert.equal(portalAskText({ kind: 'request', name: 'Pat', email: 'pat@acme.com', client: 'Acme' }), 'Pat from acme.com asked for a portal account. Link to Acme');
+  assert.equal(portalAskText({ kind: 'reset', name: 'Pat', email: 'pat@acme.com', client: 'Acme' }), 'Pat (Acme) asked for a new portal password. Send a link');
   assert.equal(siteDomain('https://www.Acme.com/about?x=1'), 'acme.com');
   assert.equal(siteDomain('acme.co.uk'), 'acme.co.uk');
   assert.equal(siteDomain('not a site'), '');
