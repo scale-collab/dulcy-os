@@ -378,5 +378,8 @@ async function applyApproved(ctx: Parameters<Stage>[0], at: AirtableClient, issu
   }
   await at.update(ISSUES, issue.id, { [IF.status]: 'Applied', [IF.appliedAt]: new Date().toISOString(), [IF.result]: `Re-ran on Alex's ✅: job ${rerun.join(', ') || 'none (already finished)'}. Riley checks the outcome on his next run.` });
   await logActivity(cfg, { event: `Riley re-ran: ${val(issue.fields[IF.title])}`, type: 'Step done', agent: 'Riley', details: rerun.join('\n'), jobId: ctx.job.id }, at);
+  // Riley remembers the fix (shared memory, Alex 2026-12-11: "what did you fix the other day?").
+  const { addMemorySafe } = await import('../hq/agentMemory.js');
+  await addMemorySafe(ctx.db, { agent: 'Riley', source: 'engine', kind: 'did', title: `System Issue applied (re-run on Alex's ✅): ${val(issue.fields[IF.title])}`, detail: rerun.join('\n'), refs: { issue: issue.id, jobs: ids } });
   return { message: `Re-ran ${rerun.length} job(s): ${rerun.join(', ')}` };
 };

@@ -21,7 +21,9 @@ import { CP } from '../agents/campaignPlan.js';
 const CAMPAIGN_EB_ID = 'fldxSETE3D66RyWRH';
 import { EMAILS, val } from '../agents/emailsFields.js';
 import { ACTIVITY, AF, agentFormula } from '../activity.js';
-import { AGENTS, AGENT_NAMES, OWNER_ONLY, agentByName, jobPatternsFor, type AgentName } from './agents.js';
+import { AGENTS, AGENT_NAMES, OWNER_ONLY, agentByName, jobPatternsFor, orgLine, teamRoster, type AgentName } from './agents.js';
+// One shared memory per agent across chat and routine runs (Alex 2026-12-11).
+import { MEMORY_GUIDE, RECALL_TOOL, autoMemory, memoryBlock, memoryLine, recallMemory } from './agentMemory.js';
 import { pendingDecisions, type HqAirtable } from './decisions.js';
 import { clientNames, listTasks } from './tasks.js';
 import { agentTasks } from './team.js';
@@ -102,7 +104,8 @@ export function filesGuide(canAttach: boolean, asked: boolean): string {
 
 function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
   const a = AGENTS[agent];
-  const roster = AGENT_NAMES.map((n) => `- ${n} (${AGENTS[n].role}): ${AGENTS[n].does}`).join('\n');
+  // Org awareness (Alex 2026-12-11; RULES 2026-11-30 "Org chart"): generated from AGENTS, never a fixed line.
+  const roster = teamRoster();
   return [`You are ${agent}, Dulcy's ${a.role}, inside Dulcy HQ, the owner's private app. ${asked ? `${askedBy} is asking you on the owner\'s behalf; answer them directly.` : ''}`,
     'How to answer:',
     '- Result first, exact numbers, a short list at most. No walls of text, no invented numbers or percentages.',
@@ -133,7 +136,8 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     '- You have full read access to Dulcy\'s systems and ALL their history (Alex 2026-12-02: "agents work like employees"). Answer from the data, never "I don\'t know" or "we would need to run a test" before you have looked: use airtable_query to count / sum / compare over every row (any date range), airtable_lookup to read rows, emailbison_get for anything in EmailBison (campaign copy: /api/campaigns/{id}/sequence-steps), slack_read for what clients said in Slack, fathom_meetings for recorded calls (links, summaries, transcripts: search it before saying a call has no recording), close_lookup for sales, and api_read for ANYTHING else in any connected system (Close texts and calls, Xero, Mercury, Google, DiscoLike, LeadMagic, MillionVerifier, Cheap Inboxes, OpusClip, Frame.io, Typefully, Make). If a system is connected, you can use it: never say you don\'t have access to it. When no field labels what was asked, work it out from the data and say how: e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable ({KEYWORD}, {HERO_PRODUCT}, any {VAR} other than {FIRST_NAME}/{COMPANY}) vs not, comparing their replies and interested per email sent. Give the numbers, how you split them, and how sure you are.',
     !asked ? '- To CHANGE anything (create / update / delete an Airtable record, any EmailBison write such as resume, pause or add leads, or start an engine job such as verifying a list), use propose_change with the exact steps: it makes ONE card that runs on Alex\'s ✅. Exception (Alex 2026-12-10): when the owner\'s own message asks for one exact, simple change (add a domain or email to a do-not-contact / block list, fix a field, add a note, tag a lead), set do_now: true and it is done at once with no card; say "Done". Keep a card for anything Alex should review: lead lists, campaigns, copy, offers, plans, anything you suggested yourself, sends, launches, pauses, deletes, money and big batches. Never say you cannot do something your systems can do; never ask Alex to click through it himself; never leave an approved card with nothing to run. Work like an employee with full access: if a tool you have can get it done, do it; do not stop at "I can\'t". Campaign actions go through the engine buttons, so every guard runs: on the Campaigns row set "Runs on Engine" = true and "Engine Action" = "Pause Campaign" / "Launch Campaign" / "Update Senders" (after setting Email Accounts); a client approval in Client Review is "Campaign Approval Source" = "Client approved".' : '',
     !asked ? '- Say exactly what happened. Never write "sent", "asked", "done" or "moved" unless a tool you called in this answer did it and said so. A note written on a record is "I left a note on …", not "I sent it". If nothing you have can do it, say "I can\'t do X" and who or what can.' : '',
-    `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
+    `Your place in the team: ${orgLine(agent)}`,
+    `Team:\n${roster}`].filter(Boolean).join('\n');
 }
 
 /**
@@ -162,6 +166,7 @@ const TOOLS: Tool[] = [
   FATHOM_TOOL as unknown as Tool,
   apiReadTool() as unknown as Tool,
   ...(BISON_TOOLS as unknown as Tool[]),
+  RECALL_TOOL as unknown as Tool,
 ];
 const PROPOSE_CHANGE_TOOL = PROPOSE_CHANGE_DEF as unknown as Tool;
 /** How many times a long answer cut by the length limit is continued before it says it was cut short. */
@@ -365,7 +370,14 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (ctx.asked || ctx.phone) throw new Error('video ideas are changed in the owner\'s own chat only');
       return runContentTool({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId }, name, input ?? {});
     }
-    case 'update_pm_task': case 'update_my_task': case 'add_note': case 'close_duplicate_alert': case 'undo_write': {
+    case 'recall': {
+      // Memory of any age (agentMemory.ts): the agent's own, or another agent's the person may see.
+      const who = agentArg ?? ctx.agent;
+      if (!canTalkTo(user, who)) throw new Error(`${who} is owner-only`);
+      const rows = await recallMemory(db, who, String(input?.query ?? ''), Number(input?.limit) || 10);
+      return { source: `${who}'s memory`, data: rows.map((r) => memoryLine(r, 600)), note: `${rows.length} memory line${rows.length === 1 ? '' : 's'}` };
+    }
+    case 'update_pm_task': case 'update_my_task': case 'add_note': case 'close_duplicate_alert': case 'undo_write': case 'remember': {
       if (ctx.asked || ctx.phone) throw new Error('safe writes are made in the person\'s own chat only');
       return runWriteTool({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId }, name, input ?? {});
     }
@@ -587,7 +599,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   // Talk like Alex (2026-11-30): the no-fluff rule and his voice profile ride in the first (cached) block.
   const stable = [`${guide(t.agent, asked, t.askedBy)}\n\n${alexVoice(cfg.knowledgeDir)}`, k(AGENTS[t.agent].skill).slice(0, 40_000), rulesFor(cfg.knowledgeDir, t.agent, 60_000)];
-  const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? t.askedBy : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}${root ? `\nThis question is a reply in a thread on one message from ${root.author} (shown first). Answer in the thread, about that message.` : ''}${reactions ? `\n${reactions}` : ''}`;
+  // The agent's memory rides in the per-turn part, so the cached prefix (stable) does not change (best effort).
+  const memory = await memoryBlock(db, t.agent).catch(() => '');
+  const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? t.askedBy : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}${root ? `\nThis question is a reply in a thread on one message from ${root.author} (shown first). Answer in the thread, about that message.` : ''}${reactions ? `\n${reactions}` : ''}${memory ? `\n\n${memory}` : ''}`;
   const phone = Boolean(t.phone) && !asked;
   const canAttach = user.role === 'owner' && !asked && !phone;
   const cardsOn = user.role === 'owner' && !asked && !phone;
@@ -595,7 +609,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   // Safe writes (2026-11-30): the person's own chat, typed or by voice (voice works like typed chat). Not an asked agent;
   // a phone call stays read only.
   const writesOn = !asked && !phone;
-  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}\n${listGuide()}` : ''}\n${writesGuide(writesOn, user.role === 'owner')}`;
+  stable[0] = `${stable[0]}\n${MEMORY_GUIDE}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}\n${listGuide()}` : ''}\n${writesGuide(writesOn, user.role === 'owner')}`;
   // Inbox drafts (Alex 2026-12-03): Echo queues drafts for review when the owner or the inbox manager asks; no card.
   const queueOn = writesOn && QUEUE_AGENTS.includes(t.agent) && (user.role === 'owner' || user.role === 'member');
   if (queueOn) stable[0] = `${stable[0]}\n${queueDraftsGuide()}\n${reviewGuide()}`;
@@ -736,6 +750,8 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   if (notes.length) finalText = `${finalText}\n\n_${notes.length === 1 ? 'File not fully read' : 'Files not fully read'}: ${notes.join('; ')}._`.trim();
   const reply = await saveMessage(db, { threadId, role: 'assistant', author: t.agent, text: finalText, sources: [...sources], tools: used, usage, replyTo: root?.id ?? null });
   if (ctx.outFiles.length) await db.query(`UPDATE hq_chat_files SET message_id=$2, thread_id=$3 WHERE id = ANY($1::bigint[])`, [ctx.outFiles.map((f) => f.id), reply.id, threadId]);
+  // Every write, proposed change or card this turn made becomes a `did` memory line (agentMemory.ts). Never fails the turn.
+  if (!phone) await autoMemory(db, t.agent, threadId, used, asked ? `${t.askedBy} (asked)` : user.name).catch(() => 0);
   const qFiles = fileIds.length ? (await filesForMessages(db, [question.id])).get(question.id) ?? [] : [];
   // The typed full check runs after the spoken answer is saved, in the same chat (it shows when it is done).
   const handoff = handOff ? chatTurn(deps, { agent: t.agent, message: t.message, threadId, followUp: true }).then(() => undefined, (e) => {

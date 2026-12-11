@@ -526,8 +526,10 @@ test('agents API: runs from jobs, team check, reports, own tasks', { skip }, asy
   assert.equal(list.body.agents.length, 9);
   const by = Object.fromEntries(list.body.agents.map((a: any) => [a.name, a]));
   assert.equal(by.Atlas.reportsTo, 'Ada');
-  assert.deepEqual(by.Atlas.manages, ['Scribe', 'Scout']);
+  // RULES 2026-11-30 "Org chart": Scout, Scribe and Echo report to Atlas (Echo fixed 2026-12-11).
+  assert.deepEqual(by.Atlas.manages, ['Scribe', 'Scout', 'Echo']);
   assert.equal(by.Scribe.reportsTo, 'Atlas');
+  assert.equal(by.Echo.reportsTo, 'Atlas');
   assert.equal(by.Atlas.openTasks, 1);
   assert.equal(by.Cole.status.ok, true);
   assert.equal(by.Riley.status.ok, false);
