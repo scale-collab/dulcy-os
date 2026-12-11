@@ -726,3 +726,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: Weekly ideas: videos needed plus 2 spares (Main 4, Raw 6). Why: Alex rejected 2 of 5 Raw ideas and was 1 short.
 - 2026-12-11: Story style batch 2 (16 more screenshots): mixed frame lengths (one liners), client wins in 3 lines, ✅/❌ lists; drafts rewritten as v6. Why: Alex sent the second batch of his coaches' stories.
 - 2026-12-11: Story style batch 3: funnel in numbers and building update frames (real facts only); drafts rewritten as v7. Why: Alex sent the third batch of his coaches' stories.
+- 2026-12-11: Coach stories are a model for FORM only (word placement, rhythm, delivery), never content. Prompt examples swapped for Dulcy ones; drafts rewritten as v8. Why: Alex: the coaches sell coaching, not what he does.
