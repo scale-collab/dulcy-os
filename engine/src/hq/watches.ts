@@ -6,11 +6,13 @@
 // IMPORTANCE RULES that decide whether something is worth a chat message. HQ shows it on each agent's page
 // (Team → <agent> → "<agent> watches"). Every watch: scheduled or event-driven, deduped, idempotent across restarts
 // (state in Postgres: hq_watch_state, hq_push_seen, hq_chat_messages.dedupe_key), and it never sends anything itself:
-// a reply is a draft card that only Alex's tap sends (chatSend.ts).
+// a reply is a draft card that only Alex's tap sends (chatSend.ts). The one exception: Ada's texts to Alex's own number
+// (adaTexts.ts, 2026-12-11), through the urgent-call Twilio setup.
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AgentName } from './agents.js';
 import { accountHealthIsOn, atlasTasksOn, bounceIsOn, campaignsAreOn, coleIsOn, ledgerCheckIsOn, onboardingIsOn, reconcileIsOn, seanIsOn } from '../instant/jobs.js';
+import { adaTextsState } from './urgentQueue.js';
 
 // ---------- importance (the threshold) ----------
 /** "Alex is already talking with them": someone from Dulcy wrote in that conversation within this window → stay quiet. */
@@ -18,12 +20,17 @@ export const MID_CONVERSATION_MS = 30 * 60_000;
 
 /** The rule list, per agent, in plain words (shown on the agent's page and in engine/GUIDE.md). */
 export const IMPORTANCE_RULES: Record<AgentName, string[]> = {
-  Ada: ['Morning brief on weekdays only; no chat message per event.'],
+  Ada: [
+    'Morning brief on weekdays only; no chat message per event.',
+    'Texts you first (SMS) only when something needs you: a card that holds up a send or launch (30 minutes), any other card waiting over 4 working hours, a high-priority, client-facing or money To-do due today, a client message unread for an hour, a task stuck on you over 24 hours, an engine job failing 3+ times in 2 hours.',
+    'Never in quiet hours, at most 3 texts a day (ADA_TEXTS_PER_DAY), at most one every 30 minutes (items that come together share one text), each item once, never what an urgent call already covered.',
+  ],
   Atlas: [
     'Slack client channels: message Alex only when a client asks something, raises a problem, makes a request, or needs him.',
     'Never for chit-chat, "thanks", FYIs, emoji, the Dulcy team\'s own messages, or internal Dulcy channels.',
     'Stay quiet while Alex (or anyone at Dulcy) is already talking with that client: a Dulcy reply in the thread (or the channel) in the last 30 minutes.',
     'A data question ("how many meetings have we booked this week?"): Atlas looks up the real numbers and drafts the answer with them; when not sure, he says what is unknown.',
+    'Urgent call: a SERIOUS client-negative message (upset, a billing dispute, wants to leave, cancel or pause) in a client Slack channel or a client\'s email. Routine notes ("today\'s call no-showed") never call.',
   ],
   Scribe: ['No watch of its own: works on Atlas\'s hand-offs.'],
   Scout: ['No watch of its own: works on Atlas\'s hand-offs.'],
@@ -115,7 +122,7 @@ export interface WatchDef {
   /** How fast Alex hears it. */
   speed: string;
   /** Where Alex hears it. */
-  where: 'Chat' | 'Decisions' | 'Chat + Decisions' | 'Today' | 'Team page' | 'Slack (check channel)';
+  where: 'Chat' | 'Decisions' | 'Chat + Decisions' | 'Today' | 'Team page' | 'Slack (check channel)' | 'Text (SMS)' | 'Chat + phone call';
   /** The state row(s) that say when it last looked (hq_watch_state name, or a hq_push_watch name prefixed "push:"). */
   stateName?: string;
   /** Only the owner sees this line (Alex's own mailbox, money). */
@@ -127,8 +134,10 @@ const on = (ok: boolean, why: string) => ({ on: ok, why: ok ? '' : why });
 
 export const WATCHES: WatchDef[] = [
   { id: 'ada-brief', agent: 'Ada', source: 'Every agent\'s work, Decisions and campaigns', does: 'The morning brief: what moved, what waits on you.', speed: `weekdays at the brief hour`, where: 'Today', status: ({ cfg }) => on(cfg.adaBriefOn, 'ADA_BRIEF=on is not set') },
+  { id: 'ada-texts', agent: 'Ada', source: 'Cards, To-do, client messages, stuck tasks and failing jobs', does: 'Texts you first when something needs you: a card holding up a send or launch, a card waiting over 4 working hours, a client message unread for an hour, something stuck. One line per item with the HQ link.', speed: 'every 2 minutes; quiet hours, 3 a day, one text per 30 minutes', where: 'Text (SMS)', stateName: 'ada-texts', ownerOnly: true,
+    status: ({ cfg }) => { const s = adaTextsState(cfg); return on(s.on, s.reason); } },
 
-  { id: 'atlas-slack', agent: 'Atlas', source: 'Slack client channels', does: 'A client asks, has a problem, a request or needs you → who, what they said, what is needed, a suggested reply (posted only on your tap).', speed: 'within seconds with Slack events, else every few minutes', where: 'Chat', stateName: 'atlas-slack-events',
+  { id: 'atlas-slack', agent: 'Atlas', source: 'Slack client channels', does: 'A client asks, has a problem, a request or needs you → who, what they said, what is needed, a suggested reply (posted only on your tap). A client upset, disputing a bill or wanting to leave also calls you (urgent call).', speed: 'within seconds with Slack events, else every few minutes', where: 'Chat + phone call', stateName: 'atlas-slack-events',
     status: ({ cfg }) => on(cfg.atlasSlackOn && !!cfg.slackBotToken && !!cfg.airtableApiKey, !cfg.slackBotToken ? 'no SLACK_BOT_TOKEN' : !cfg.airtableApiKey ? 'no database connection (the client channels are on the client records → Slack Channel)' : 'ATLAS_SLACK=off') },
   { id: 'atlas-60', agent: 'Atlas', source: 'Campaigns past 60% sent', does: 'Plans the next campaign for the client (Campaign Center).', speed: 'on every campaign change, plus a sweep', where: 'Decisions', status: ({ cfg }) => on(campaignsAreOn(cfg) || atlasTasksOn(cfg), 'ATLAS_CAMPAIGNS=on is not set') },
   { id: 'atlas-bounce', agent: 'Atlas', source: 'Bounces (EmailBison)', does: 'Over 2.5% = watch; over 4% = the campaign is paused and you get an urgent alert.', speed: 'on every bounce webhook', where: 'Decisions', status: ({ cfg }) => on(bounceIsOn(cfg), 'the bounce check is off (BOUNCE_CHECK)') },
@@ -142,7 +151,7 @@ export const WATCHES: WatchDef[] = [
     status: ({ cfg }) => on(cfg.rileyOn && (!!cfg.n8nApiKey || !!cfg.hookSecrets?.n8n || !!cfg.hookSecrets?.make), !cfg.rileyOn ? 'RILEY=on is not set' : 'n8n is not connected (N8N_API_KEY or the n8n webhook secret)') },
   { id: 'riley-engine', agent: 'Riley', source: 'Failed engine runs', does: 'Shows on the agent\'s Team page; a "System errors" push.', speed: 'as it happens', where: 'Team page', status: () => on(true, '') },
 
-  { id: 'cole-gmail', agent: 'Cole', source: 'Your Gmail (sales)', does: 'A real sales email that needs you → who, what they said, what they need, a drafted reply in the same Gmail thread (sent only on your tap); meeting invites with prep.', speed: 'every 2 minutes', where: 'Chat', stateName: 'cole-gmail', ownerOnly: true,
+  { id: 'cole-gmail', agent: 'Cole', source: 'Your Gmail (sales)', does: 'A real sales email that needs you → who, what they said, what they need, a drafted reply in the same Gmail thread (sent only on your tap); meeting invites with prep. A client\'s email that is upset, disputes a bill or wants to leave goes to Atlas and calls you (urgent call).', speed: 'every 2 minutes', where: 'Chat', stateName: 'cole-gmail', ownerOnly: true,
     status: ({ cfg, gmailConnected }) => on(cfg.coleGmailOn && gmailConnected && !!cfg.hqSessionSecret, !cfg.coleGmailOn ? 'COLE_GMAIL=off' : !gmailConnected ? 'Gmail is not connected (Notifications & settings → Connect Gmail)' : 'HQ is off') },
   { id: 'cole-close', agent: 'Cole', source: 'Close (incoming email, SMS, calls on open deals)', does: 'Who, what they said, the deal, a suggested reply.', speed: 'every 10 minutes', where: 'Chat', stateName: 'push:agent-close-inbound',
     status: ({ cfg }) => on(!!cfg.closeApiKey && cfg.coleInboundOn, !cfg.closeApiKey ? 'no CLOSE_API_KEY' : 'COLE_INBOUND=off') },

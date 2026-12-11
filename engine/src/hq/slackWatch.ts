@@ -12,11 +12,17 @@
 // Each message is handled once ever (hq_push_seen "slackin:<channel>:<ts>"), cursors in hq_watch_state, the first look
 // only records. The reply is a draft card (hq_chat_sends 'slack'): only Alex's tap posts it (by the Dulcy bot, in the
 // client's thread). Nothing is posted, sent or changed here.
+// Urgent call (Alex 2026-12-11): the same model call also says whether the message is a SERIOUS client-negative one
+// (upset, a billing dispute like "you billed me for 5 booked calls, 2 didn't show, can you relook?", or wants to leave,
+// cancel or pause). If so Atlas calls Alex (urgentQueue.clientNegativeItem, once per message), on top of the chat
+// message. Routine notes ("today's call no-showed") never call. A message that arrives while Dulcy is already talking
+// with the client (a Dulcy reply in the last 30 minutes) is skipped before the model, so it does not call either.
 import { z } from 'zod';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { HqAirtable } from './decisions.js';
-import { agentMessageSafe } from './agentMessages.js';
+import { agentMessageSafe, type PostedMessage } from './agentMessages.js';
+import { CLIENT_NEGATIVE_KINDS, clientNegativeItem, queueUrgent, seriousNegative, type ClientNegativeKind } from './urgentQueue.js';
 import { SLACK_CATEGORIES, claimItem, getWatchState, isSeen, setWatchState, slackImportance, type SlackCategory } from './watches.js';
 import { pushText } from './push.js';
 import { redactText } from './chatEngine.js';
@@ -38,7 +44,11 @@ export interface SlackReader {
   team(): Promise<string>;
 }
 export interface JudgeIn { client: string; who: string; text: string; context: string; facts: string; clientFile: string }
-export interface JudgeOut { category: SlackCategory; said: string[]; needs: string; reply: string; confident: boolean; unknown: string[] }
+export interface JudgeOut {
+  category: SlackCategory; said: string[]; needs: string; reply: string; confident: boolean; unknown: string[];
+  /** Serious client-negative (2026-12-11): none | upset | billing_dispute | leaving, and their words in a few words. */
+  negative?: ClientNegativeKind; negativeSaid?: string;
+}
 export interface SlackBrain { judge(x: JudgeIn): Promise<JudgeOut> }
 /** The client's real numbers for a data question (campaigns, meetings, interested replies), as plain lines. */
 export type ClientFacts = (c: ClientChannel) => Promise<string>;
@@ -82,7 +92,8 @@ export function defaultSlackReader(cfg: Config, at: Pick<HqAirtable, 'list'> | u
   };
 }
 
-const JudgeSchema = z.object({ category: z.enum(SLACK_CATEGORIES), said: z.array(z.string()), needs: z.string(), reply: z.string(), confident: z.boolean(), unknown: z.array(z.string()) });
+const JudgeSchema = z.object({ category: z.enum(SLACK_CATEGORIES), said: z.array(z.string()), needs: z.string(), reply: z.string(), confident: z.boolean(), unknown: z.array(z.string()),
+  client_negative: z.enum(CLIENT_NEGATIVE_KINDS), negative_said: z.string() });
 const JUDGE = `You are Atlas, client success manager at Dulcy (an agency that books sales meetings for B2B service businesses with cold email; Alex owns it). A client just wrote in their shared Slack channel with Dulcy. Decide and draft.
 category (ONE):
 - question: they ask something.
@@ -96,7 +107,13 @@ category (ONE):
 Be strict: when nothing needs an answer it is fyi, chit_chat or thanks.
 said: 1 to 3 short bullets of what they said. needs: one line, what is needed from Dulcy.
 reply: the Slack reply Alex could post (short, friendly, plain; no greeting fluff). Use ONLY the FACTS given: never invent numbers, results, dates, prices or promises. For a data question, answer with the exact numbers from FACTS and say where they come from in a few words. If FACTS do not answer it, do not guess: say Dulcy will check and come back.
-confident: true only if every number and claim in the reply is in FACTS. unknown: what you could not find (empty if nothing).`;
+confident: true only if every number and claim in the reply is in FACTS. unknown: what you could not find (empty if nothing).
+client_negative (ONE), strict: is this a SERIOUS negative message from the client?
+- billing_dispute: they dispute or question what they were billed or charged (e.g. "you billed me for 5 booked calls, 2 didn't show, can you relook?").
+- leaving: they want to (or threaten to) leave, cancel, pause, stop or not renew.
+- upset: they are clearly upset or unhappy with Dulcy or the results.
+- none: everything else, including routine notes ("today's call no-showed"), scheduling, normal questions and requests.
+negative_said: when not none, what they said in a few words (e.g. "2 of 5 billed calls didn't show"); else empty.`;
 /** Atlas's Slack instructions with Alex's voice (Talk like Alex, 2026-11-30). */
 export const slackJudgeSystem = (knowledgeDir: string) => `${JUDGE}\n\n${alexVoice(knowledgeDir)}`;
 export function defaultSlackBrain(cfg: Config): SlackBrain | null {
@@ -107,7 +124,7 @@ export function defaultSlackBrain(cfg: Config): SlackBrain | null {
       const c = createClaude({ tag: { agent: 'Atlas', job: 'Slack watch' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
       const r = await c.structured(JudgeSchema, [slackJudgeSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
         `Client: ${x.client}\n\nFACTS (the only facts you may use):\n${x.facts || '(none)'}\n\nCLIENT FILE:\n${x.clientFile || '(none)'}\n\nRECENT MESSAGES (oldest first):\n${x.context || '(none)'}\n\nTHE NEW MESSAGE from ${x.who}:\n${x.text}`, 'low');
-      return { category: r.category, said: r.said.slice(0, 3), needs: r.needs, reply: r.reply.trim().slice(0, 3000), confident: !!r.confident, unknown: r.unknown.slice(0, 5) };
+      return { category: r.category, said: r.said.slice(0, 3), needs: r.needs, reply: r.reply.trim().slice(0, 3000), confident: !!r.confident, unknown: r.unknown.slice(0, 5), negative: r.client_negative, negativeSaid: r.negative_said.trim().slice(0, 200) };
     },
   };
 }
@@ -193,7 +210,7 @@ export interface SlackWatchDeps {
   /** A change request in Slack → Changes Requested (slackChanges.ts). Defaults from `at` and the light model. */
   changes?: { writer: ChangeWriter; brain: ChangeBrain } | null;
 }
-export interface SlackWatchResult { channels: number; candidates: number; messages: number; quiet: number; skipped: number; reasons: string[] }
+export interface SlackWatchResult { channels: number; candidates: number; messages: number; quiet: number; skipped: number; reasons: string[]; urgent?: number }
 interface Candidate { channel: string; ts: string; threadTs?: string; evId?: number }
 
 /** One look: new Slack event rows, and (poll) each client channel's history. Never posts anything. */
@@ -317,14 +334,23 @@ export async function slackClientWatch(db: Db, cfg: Config, deps: SlackWatchDeps
       await claimItem(db, `slackjudge:${cand.channel}:${cand.ts}`, now);
     } catch { out.reasons.push(`${c.client}: the model did not answer`); continue; }
     const imp = slackImportance({ category: j.category, lastDulcyAt, now: now.getTime() });
-    if (!imp.post) { out.quiet++; out.reasons.push(`${c.client}: ${imp.why}`); continue; }
+    // A serious client-negative message always reaches Alex (chat message + Atlas's urgent call), whatever the category.
+    const neg = seriousNegative(j.negative ?? 'none', m.text);
+    if (!imp.post && neg === 'none') { out.quiet++; out.reasons.push(`${c.client}: ${imp.why}`); continue; }
     const canPost = !!cfg.slackBotToken;
-    const posted = await agentMessageSafe(db, 'Atlas', slackWatchMessage({ c, who, text: m.text, j, canPost, inThread }), {
+    const posted: PostedMessage[] = await agentMessageSafe(db, 'Atlas', slackWatchMessage({ c, who, text: m.text, j, canPost, inThread }), {
       kind: 'needs_you', push: 'client', link: `clients/${c.wsRec}`,
       title: pushText(`${c.client}: ${j.said[0] ?? m.text}`, 80), dedupeKey: `slack-in:${cand.channel}:${m.ts}`,
       ...(j.reply && canPost ? { send: { channel: 'slack' as const, payload: { to: `${c.client} Slack channel`, subject: '', body: j.reply, channel: cand.channel, client: c.client, threadTs: m.threadTs ?? m.ts } } } : {}),
     }, now);
     if (posted.length) out.messages++;
+    if (neg !== 'none') {
+      const id = await queueUrgent(db, cfg, clientNegativeItem({
+        source: 'slack', id: `${cand.channel}:${m.ts}`, client: c.client, kind: neg, said: j.negativeSaid || j.said[0] || m.text,
+        link: posted[0] ? `chat/Atlas/${posted[0].threadId}` : `clients/${c.wsRec}`, ref: `slack-in:${cand.channel}:${m.ts}`,
+      }), now);
+      if (id) { out.urgent = (out.urgent ?? 0) + 1; out.reasons.push(`${c.client}: urgent call (${neg})`); }
+    }
   }
   return out;
 }

@@ -7,13 +7,14 @@ import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 
 /** What may call Alex (each can be switched off in HQ → Notifications → Urgent phone calls). */
-export const URGENT_TYPES = ['ready_to_sign', 'meeting_today', 'campaign_alert', 'system_down'] as const;
+export const URGENT_TYPES = ['ready_to_sign', 'meeting_today', 'campaign_alert', 'client_negative', 'system_down'] as const;
 export type UrgentType = (typeof URGENT_TYPES)[number];
 export const isUrgentType = (x: unknown): x is UrgentType => (URGENT_TYPES as readonly unknown[]).includes(x);
 export const URGENT_INFO: Record<UrgentType, { label: string; sub: string; agent: string }> = {
   ready_to_sign: { label: 'Ready to sign', sub: 'A prospect or client replies that they are ready to sign, start or be onboarded, or asks for the contract.', agent: 'Cole' },
   meeting_today: { label: 'Meeting booked for today', sub: 'A meeting is booked for later today.', agent: 'Echo' },
   campaign_alert: { label: 'Campaign paused or launch refused', sub: 'A campaign was auto-paused for bounces over 4%, or a launch was refused by the launch checks.', agent: 'Atlas' },
+  client_negative: { label: 'Client upset, disputing a bill or leaving', sub: 'A client is upset, disputes a bill, or wants to leave, cancel or pause (client Slack channels and client emails). Routine notes do not call.', agent: 'Atlas' },
   system_down: { label: 'System down (Riley)', sub: 'The engine is stuck or a core job keeps failing. Calls even in quiet hours.', agent: 'Riley' },
 };
 
@@ -21,11 +22,12 @@ export const URGENT_INFO: Record<UrgentType, { label: string; sub: string; agent
 export const E164 = /^\+[1-9]\d{7,14}$/;
 
 export interface UrgentState { on: boolean; reason: string; missing: string[] }
+type UrgentCfg = Pick<Config, 'urgentCallsOn' | 'twilioAccountSid' | 'twilioAuthToken' | 'twilioApiKeySid' | 'twilioApiKeySecret' | 'twilioFrom' | 'urgentCallTo'>;
 /**
  * Is calling on, and if not, why (setting NAMES only: no value, no number is ever returned). On only with
  * URGENT_CALLS=on, the account SID, an auth token or API key pair, and two valid, different +E.164 numbers. Pure.
  */
-export function urgentState(cfg: Pick<Config, 'urgentCallsOn' | 'twilioAccountSid' | 'twilioAuthToken' | 'twilioApiKeySid' | 'twilioApiKeySecret' | 'twilioFrom' | 'urgentCallTo'>): UrgentState {
+export function urgentState(cfg: UrgentCfg): UrgentState {
   const missing: string[] = [];
   if (!/^AC[0-9a-f]{32}$/i.test(cfg.twilioAccountSid ?? '')) missing.push('TWILIO_ACCOUNT_SID');
   const apiKey = /^SK[0-9a-f]{32}$/i.test(cfg.twilioApiKeySid ?? '') && (cfg.twilioApiKeySecret ?? '').length >= 16;
@@ -36,6 +38,18 @@ export function urgentState(cfg: Pick<Config, 'urgentCallsOn' | 'twilioAccountSi
   if (!cfg.urgentCallsOn) return { on: false, reason: 'Urgent calls are off on the server: add URGENT_CALLS=on (engine/GUIDE.md → "Urgent phone calls").', missing };
   if (missing.length) return { on: false, reason: `Not set up on the server yet: ${missing.join(', ')} (engine/GUIDE.md → "Urgent phone calls").`, missing };
   return { on: true, reason: '', missing };
+}
+
+/**
+ * Ada's "text me first" (Alex 2026-12-11): on only when urgent calls are set up (same Twilio number and Alex's
+ * number), ADA_TEXTS is not "off" and the daily cap is above 0. The HQ switch is checked by the loop. Pure.
+ */
+export function adaTextsState(cfg: UrgentCfg & Pick<Config, 'adaTextsOn' | 'adaTextsPerDay'>): UrgentState {
+  const u = urgentState(cfg);
+  if (!u.on) return { ...u, reason: `Needs urgent calls set up first. ${u.reason}` };
+  if (!cfg.adaTextsOn) return { on: false, reason: 'Ada texts are off on the server (ADA_TEXTS=off).', missing: [] };
+  if (!(cfg.adaTextsPerDay > 0)) return { on: false, reason: 'Ada texts are off on the server (ADA_TEXTS_PER_DAY=0).', missing: [] };
+  return u;
 }
 
 /** One sentence: no control characters, one line, at most max characters, ending with a full stop. Pure. */
@@ -114,4 +128,46 @@ export function readyToSign(d: { ready_to_sign?: boolean; intent?: string; actio
   if (d?.ready_to_sign !== true || d.action === 'skip' || NOT_READY_INTENTS.has(String(d.intent ?? ''))) return false;
   const t = ownWords(latestMessage);
   return READY_TEXT.test(t) && !NOT_READY_TEXT.test(t);
+}
+
+// ---------- Atlas: a serious client-negative message (Alex 2026-12-11) ----------
+/** What the classifier says about a client's message: nothing serious, upset, a billing dispute, or leaving. */
+export const CLIENT_NEGATIVE_KINDS = ['none', 'upset', 'billing_dispute', 'leaving'] as const;
+export type ClientNegativeKind = (typeof CLIENT_NEGATIVE_KINDS)[number];
+/** Money words: a "billing dispute" must name the bill. */
+const BILLING_TEXT = /\b(bill(ed|ing|s)?|invoic\w*|charg\w*|refund\w*|credit(ed|s)?|pa(y|id|yment)|overcharg\w*|price|pricing|cost|fees?|money back|relook|re-?look)\b/i;
+/** Leave words: "leaving" must say leave, cancel, pause, stop, not renew or switch. */
+const LEAVING_TEXT = /\b(cancel\w*|pause\w*|leav(e|ing)|terminat\w*|end (the|our|this) (contract|agreement|engagement|service)|quit\w*|(not|won'?t|don'?t) (be )?renew\w*|another (agency|provider|vendor)|switch\w*|(give|giving|gave) (you )?notice|part ways|done with|stop (the|our|this|working)|wind (it )?down|move on)\b/i;
+/** Unhappy words: a routine note without any of these is never "upset". */
+const UPSET_TEXT = /\b(upset|unhappy|disappoint\w*|frustrat\w*|annoy\w*|angry|not happy|not (seeing|getting) (results|anything|value)|no results|waste|unacceptable|ridiculous|concern\w*|worried|not working|isn'?t working|what'?s going on|not what (we|i) (signed|paid|agreed)|expected (more|better)|poor|terrible|bad|complain\w*|serious(ly)?|why (is|are|did|has|have))\b/i;
+
+/**
+ * Is this a SERIOUS client-negative message (call Alex), or routine ("today's call no-showed")? The classifier's
+ * kind must be backed by the client's own words: a billing dispute names money, leaving names leave/cancel/pause,
+ * upset uses unhappy words. Everything else is routine. Pure.
+ */
+export function seriousNegative(kind: unknown, text: string): ClientNegativeKind {
+  const t = ownWords(text);
+  if (kind === 'billing_dispute') return BILLING_TEXT.test(t) ? 'billing_dispute' : 'none';
+  if (kind === 'leaving') return LEAVING_TEXT.test(t) ? 'leaving' : 'none';
+  if (kind === 'upset') return UPSET_TEXT.test(t) || LEAVING_TEXT.test(t) || BILLING_TEXT.test(t) ? 'upset' : 'none';
+  return 'none';
+}
+
+const NEG_WHAT: Record<Exclude<ClientNegativeKind, 'none'>, string> = { billing_dispute: 'disputes a bill', leaving: 'wants to leave, cancel or pause', upset: 'is unhappy' };
+const NEG_NEED: Record<Exclude<ClientNegativeKind, 'none'>, string> = { billing_dispute: 'they dispute the invoice', leaving: 'they want to leave or pause', upset: 'they are unhappy' };
+
+/**
+ * The urgent item for a serious client-negative message: one call per message, ever (key = source + message id).
+ * what = "<client> disputes a bill: <their words>", need = "Reply to <client> today; they dispute the invoice". Pure.
+ */
+export function clientNegativeItem(x: { source: 'slack' | 'email'; id: string; client: string; kind: Exclude<ClientNegativeKind, 'none'>; said: string; link: string; ref?: string }): UrgentItem {
+  const client = sentence(x.client, 60).replace(/\.$/, '') || 'A client';
+  const said = sentence(x.said, 110).replace(/\.$/, '');
+  return {
+    type: 'client_negative', agent: 'Atlas', key: `client-negative:${x.source}:${String(x.id).slice(0, 150)}`,
+    what: `${client} ${NEG_WHAT[x.kind]}${said ? `: ${said}` : ''}`,
+    need: `Reply to ${client} today; ${NEG_NEED[x.kind]}`,
+    link: x.link, ref: x.ref,
+  };
 }

@@ -8,6 +8,8 @@
 //   • Agents watch everything (2026-11-30, hq/watches.ts is the list): every 2 minutes Cole reads Alex's Gmail for sales
 //     mail (hq/gmailWatch.ts); Atlas reads the Slack client channels on every Slack event and on a poll
 //     (hq/slackWatch.ts); every 15 minutes Ledger reads Xero for money events (hq/ledgerWatch.ts).
+//   • Every 2 minutes, Ada texts Alex first (2026-12-11, hq/adaTexts.ts): a short SMS when something needs him (a
+//     time-sensitive card, a client problem, something stuck), quiet hours, 3 a day, never what an urgent call covered.
 //   • Every hour, Ledger: an open money task in the Airtable Tasks table (payroll, invoices, taxes, bills) due in 2 days
 //     or today → one heads-up in Ledger's chat with Alex (myTasks.ts ledgerTaskWatch; once per task + date + step).
 // Echo's replies (EmailBison) come from sean.ts, not from this loop (Decisions only). Read only on Close; the drafts use the chat model (at most 5 per run, 30 a day,
@@ -18,7 +20,8 @@ import type { Config } from '../config.js';
 import { createCloseClient, type CloseActivity, type CloseClient, type CloseOpportunity } from '../providers/close.js';
 import { agentMessageSafe } from './agentMessages.js';
 import { firstSeen, watchDue } from './pushWatch.js';
-import { ownWords } from './urgentQueue.js';
+import { adaTextsState, ownWords } from './urgentQueue.js';
+import { ADA_TEXTS, type AdaTextsDeps } from './adaTexts.js';
 import { pushText } from './push.js';
 import { gmailMailbox } from './gmail.js';
 import { gmailWatch, type GmailWatchDeps } from './gmailWatch.js';
@@ -140,6 +143,8 @@ export interface AgentWatchDeps extends InboundDeps {
   at?: HqAirtable | null;
   /** Draft cards that close themselves once Alex answered (fakes in tests). */
   draftAnswered?: import('./draftAnswered.js').DraftAnsweredDeps;
+  /** Ada's texts (fake Twilio and cards in tests). */
+  adaTexts?: AdaTextsDeps;
   /** Cole's no-show watch fakes (tests). */
   noShow?: Partial<Omit<import('./noShowWatch.js').NoShowDeps, 'at'>>;
 }
@@ -170,7 +175,7 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   }
   // Cole: Alex's Gmail (sales), every COLE_GMAIL_EVERY_MIN minutes once Gmail is connected.
   if (cfg.coleGmailOn && (deps.gmail?.reader || (await gmailMailbox(db))) && (await watchDue(db, 'agent-cole-gmail', cfg.coleGmailEveryMin * 60_000, now))) {
-    try { const r = await gmailWatch(db, cfg, deps.gmail ?? {}, now); ran.push(`cole-gmail:${r.messages}/${r.fresh}`); }
+    try { const r = await gmailWatch(db, cfg, { ...(deps.at ? { at: deps.at } : {}), ...(deps.gmail ?? {}) }, now); ran.push(`cole-gmail:${r.messages}/${r.fresh}`); }
     catch (e) { warn('cole gmail watch failed', e); }
   }
   // Atlas: the Slack client channels.
@@ -225,6 +230,14 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   if (cfg.ppcBillingOn && at && (await watchDue(db, 'ledger-ppc-billing', LEDGER_TASKS_EVERY_MS, now))) {
     try { const { ppcBillingWatch } = await import('../agents/ppcBilling.js'); const n = await ppcBillingWatch(db, cfg, at as any, now); if (n) ran.push(`ppc-billing:${n}`); }
     catch (e) { warn('ledger ppc billing watch failed', e); }
+  }
+  // Ada texts Alex first (2026-12-11): every 2 minutes once urgent calls are set up (hq/adaTexts.ts has the guards).
+  if (adaTextsState(cfg).on && (await watchDue(db, 'ada-texts-run', ADA_TEXTS.everyMs, now))) {
+    try {
+      const { adaTextsTick } = await import('./adaTexts.js');
+      const r = await adaTextsTick(db, cfg, { at, ...(deps.adaTexts ?? {}) }, now);
+      if (r.sent) ran.push(`ada-texts:${r.items}`);
+    } catch (e) { warn('ada texts failed', e); }
   }
   return { ran };
 }

@@ -1232,7 +1232,7 @@ CREATE INDEX IF NOT EXISTS echo_draft_failures_gave_up ON echo_draft_failures (g
 -- not call) | resolved (handled before the call) | expired | failed. call_status is Twilio's (status callback or a read).
 CREATE TABLE IF NOT EXISTS hq_urgent_calls (
   id            BIGSERIAL PRIMARY KEY,
-  type          TEXT NOT NULL,                 -- ready_to_sign | meeting_today | campaign_alert | system_down | test
+  type          TEXT NOT NULL,                 -- ready_to_sign | meeting_today | campaign_alert | client_negative | system_down | test
   agent         TEXT NOT NULL,
   dedupe_key    TEXT NOT NULL UNIQUE,
   what          TEXT NOT NULL DEFAULT '',      -- one sentence: what happened
@@ -1285,6 +1285,20 @@ ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_thread BIGINT;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_turns INT NOT NULL DEFAULT 0;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_started_at TIMESTAMPTZ;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_ended_at TIMESTAMPTZ;
+-- Ada texts Alex first (Alex 2026-12-11: "then what's the point of Ada?"): a short SMS when something needs him (a
+-- time-sensitive card, a client problem, something stuck), same Twilio number and same one number as urgent calls.
+-- ada_texts: the owner's HQ switch (on by default). One row per text sent (or tried): item_keys = what it covered, so
+-- each item is texted once, ever; every row counts toward the daily cap (ADA_TEXTS_PER_DAY) and the 30-minute gap.
+ALTER TABLE hq_urgent_settings ADD COLUMN IF NOT EXISTS ada_texts BOOLEAN NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS hq_ada_texts (
+  id            BIGSERIAL PRIMARY KEY,
+  status        TEXT NOT NULL CHECK (status IN ('sent','failed')),
+  item_keys     TEXT[] NOT NULL DEFAULT '{}',
+  body          TEXT NOT NULL DEFAULT '',
+  error         TEXT,
+  sent_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_ada_texts_sent ON hq_ada_texts (sent_at);
 
 -- Deploy needed (Alex 2026-11-29): what GitHub main has that the running engine does not (one row).
 -- running = the commit this engine was deployed from (ENGINE_COMMIT); view = what HQ shows (titles,
