@@ -118,6 +118,24 @@ export function parseGuide(answer: any, source: string): Guide | null {
   return points.length >= 2 ? { title, intro, points: points.slice(0, 6) } : null;
 }
 const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** How long a sequence waits for the guide another sequence of the same video is making. */
+export let GUIDE_WAIT_MS = 6 * 60_000;
+export let GUIDE_POLL_MS = 5_000;
+export function _guideTiming(waitMs: number, pollMs: number) { GUIDE_WAIT_MS = waitMs; GUIDE_POLL_MS = pollMs; }
+/** The per-video guide claim (story_guides). A claim older than 10 minutes, or a failed one, can be taken over. */
+export class GuideClaims {
+  constructor(private db: { query: (q: string, p?: unknown[]) => Promise<{ rows: any[] }> }, private video: string) {}
+  async read(): Promise<{ status: string; url: string; title: string } | null> {
+    return (await this.db.query(`SELECT status, url, title FROM story_guides WHERE video_id=$1`, [this.video])).rows[0] ?? null;
+  }
+  async claim(): Promise<boolean> {
+    return (await this.db.query(`INSERT INTO story_guides (video_id) VALUES ($1) ON CONFLICT (video_id) DO UPDATE SET status='making', updated_at=now()
+      WHERE story_guides.status='failed' OR (story_guides.status='making' AND story_guides.updated_at < now() - interval '10 minutes') RETURNING video_id`, [this.video])).rows.length > 0;
+  }
+  async done(url: string, title: string) { await this.db.query(`UPDATE story_guides SET status='done', url=$2, title=$3, updated_at=now() WHERE video_id=$1`, [this.video, url, title]); }
+  async failed() { await this.db.query(`UPDATE story_guides SET status='failed', updated_at=now() WHERE video_id=$1`, [this.video]); }
+}
+
 /** The guide as HTML for Google Docs. Pure. */
 export function guideHtml(g: Guide, youtube: string): string {
   return `<html><body><h1>${esc(g.title)}</h1><p>${esc(g.intro)}</p>${g.points.map((p) => `<h2>${esc(p.heading)}</h2><p>${esc(p.text)}</p>`).join('')}`
@@ -246,7 +264,17 @@ export const contentStoryStage: Stage = async (ctx) => {
       if (u && !assetUrl) { assetUrl = u; const m = s(r.fields[SQ.notes]).match(/Guide: "([^"]+)"/); asset = `a free one-page guide${m ? ` "${m[1]}"` : ''} with the key points from this video`; }
     }
     let guideTitle = '';
-    if (!assetUrl) {
+    // One guide per video even when its sequences are written at the same time (2026-12-11: one video got 3 docs).
+    // The first claims it in story_guides; the others wait for its link (up to GUIDE_WAIT_MS, then they offer the video).
+    const guides = new GuideClaims(ctx.db, videoId);
+    for (const until = Date.now() + GUIDE_WAIT_MS; docs.createDoc && !assetUrl && Date.now() < until;) {
+      const row = await guides.read();
+      if (row?.status === 'done' && row.url) {
+        assetUrl = row.url; guideTitle = row.title;
+        asset = `a free one-page guide "${row.title}" with the key points from this video`;
+        break;
+      }
+      if (!await guides.claim()) { await new Promise((r) => setTimeout(r, GUIDE_POLL_MS)); continue; }
       try {
         const g = parseGuide(await ctx.paid({
           callKey: 'guide', provider: 'openai', units: 1,
@@ -258,8 +286,13 @@ export const contentStoryStage: Stage = async (ctx) => {
           assetUrl = `https://docs.google.com/document/d/${id}/view`;
           guideTitle = g.title;
           asset = `a free one-page guide "${g.title}" with the key points from this video`;
-        }
-      } catch (e) { assetNote = `CTA offers the video: the guide doc was not made (${String((e as Error)?.message ?? e).slice(0, 160)}).`; }
+          await guides.done(assetUrl, g.title);
+        } else { await guides.failed(); assetNote = 'CTA offers the video: the video has too little in it for a guide.'; }
+      } catch (e) {
+        await guides.failed();
+        assetNote = `CTA offers the video: the guide doc was not made (${String((e as Error)?.message ?? e).slice(0, 160)}).`;
+      }
+      break;
     }
     if (assetUrl) {
       asset += '. Ask viewers to reply GUIDE to get the link';
