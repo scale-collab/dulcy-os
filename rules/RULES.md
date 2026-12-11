@@ -1144,3 +1144,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-11: HQ chat box on a phone is compact (Alex)
 - **Rule:** On a phone, the chat box's Talk button shows only its blue wave icon (no "Talk" word), the placeholder is just "Reply…" or "Message…" so it fits on one line, and the buttons sit closer together. A computer keeps the full "Talk" button and "Reply to <agent>…".
 - **Why:** Alex 2026-12-11 (phone screenshot of Atlas's chat): "the talk can be removed like the text of it on mobile… give some room", "Reply to Atlas… has like a higher spacing on the top and the bottom", "slightly make the spacing smaller between the call, dictate and send button". The long placeholder wrapped onto two lines and made the box taller.
+
+### 2026-12-11: Build every Postgres step first; switch HQ over slowly, only after it is confirmed (Alex)
+- **Rule:** Build steps 2-5 of the Airtable move in Postgres first (agent area, replies, campaigns/lead lists, clients/sales/rest). HQ keeps reading Airtable until the new build is fully built out and confirmed; then HQ switches to it slowly, one part at a time.
+- **Why:** Alex: "focus on getting everything done and then slowly start switching the HQ to read from the copy once we confirm that it's all fully built out."
