@@ -54,3 +54,50 @@ test('render: a wide photo is shown whole over a blurred fill; a tall one fills;
   for (let i = 0; i < raw.length; i += 3) { if (raw[i] > 235 && raw[i + 1] > 235 && raw[i + 2] > 235) white++; if (raw[i] < 25 && raw[i + 1] < 25 && raw[i + 2] < 25) black++; }
   assert.ok(white > 2000 && black > 2000, `white ${white}, black ${black}`);
 });
+
+// Alex 2026-12-11: "why are you going to use a text to block the entire faces?… it shouldn't be in the same spot for
+// every picture". The words go around the picture, never over a face, and move from slide to slide.
+test('photo check: face boxes are read; an older check without them is looked at again', async () => {
+  const { hasFaces } = await import('../src/hq/storyPhotoCheck.js');
+  assert.match(photoCheckPrompt(), /faces: a box around every human face/);
+  const c = parsePhotoCheck(ans({ kind: 'personal', use: true, faces: [{ x: 0.3, y: 0.2, w: 0.2, h: 0.25 }, { x: 2, y: -1, w: 0, h: 0 }, 'x'] }))!;
+  assert.deepEqual(c.faces, [{ x: 0.3, y: 0.2, w: 0.2, h: 0.25 }], 'bad boxes dropped');
+  assert.equal(hasFaces(c), true);
+  assert.equal(hasFaces({ kind: 'personal', alex: true, use: true, crop: null, quality: 5, reason: '' }), false);
+  assert.equal(hasFaces(parsePhotoCheck(ans({ kind: 'other' }))), true, 'a new check with no faces says so ([])');
+});
+
+/** Rows (in the finished image) where the white words are, and the white pixels inside a box. */
+async function words(jpeg: Buffer, box?: { x: number; y: number; w: number; h: number }) {
+  const raw = await sharp(jpeg).raw().toBuffer();
+  const rows: number[] = []; let inBox = 0;
+  for (let y = 0; y < 1920; y++) {
+    let n = 0;
+    for (let x = 0; x < 1080; x++) {
+      const i = (y * 1080 + x) * 3;
+      if (raw[i] > 240 && raw[i + 1] > 240 && raw[i + 2] > 240) { n++; if (box && x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) inBox++; }
+    }
+    if (n > 30) rows.push(y);
+  }
+  return { top: rows[0] ?? -1, bottom: rows.at(-1) ?? -1, inBox };
+}
+
+test('render: the words never cover a face, even where the photo is calmest (tall photo)', async () => {
+  // A tall photo, plain grey (calm everywhere), a face in the upper middle where frame 1 would like its words.
+  const tall = await sharp({ create: { width: 1080, height: 1920, channels: 3, background: '#556677' } }).jpeg().toBuffer();
+  const face = { x: 0.25, y: 0.15, w: 0.5, h: 0.2 };
+  const img = await renderStoryImage(tall, 'Quick question: do your cold emails explain exactly how you help?', 'Reply YES or NO', null, { faces: [face], frame: 1 });
+  const w = await words(img, { x: 270, y: 288, w: 540, h: 384 });
+  assert.equal(w.inBox, 0, 'no white words on the face');
+  const plain = await words(await renderStoryImage(tall, 'Quick question: do your cold emails explain exactly how you help?', 'Reply YES or NO', null, { frame: 1 }));
+  assert.ok(plain.top < 672 && plain.bottom > 288, `without the face the words sit where it was (${plain.top}-${plain.bottom})`);
+});
+
+test('render: the words are not in the same spot on every slide (frame 1 high, frame 2 low)', async () => {
+  const { preferredSpot } = await import('../src/hq/storyImage.js');
+  assert.notEqual(preferredSpot(1), preferredSpot(2));
+  const wide = await sharp({ create: { width: 1200, height: 900, channels: 3, background: '#335577' } }).jpeg().toBuffer();
+  const a = await words(await renderStoryImage(wide, 'Most cold email problems start before send.', '', null, { frame: 1 }));
+  const b = await words(await renderStoryImage(wide, 'Most cold email problems start before send.', '', null, { frame: 2 }));
+  assert.ok(a.bottom < 960 && b.top > 960, `frame 1 words above the middle (${a.top}-${a.bottom}), frame 2 below (${b.top}-${b.bottom})`);
+});
