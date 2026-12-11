@@ -8,21 +8,21 @@
 //   cli.js airtable-area back <table>    the way back: switch to Airtable, wait 30 seconds, write to Airtable every row
 //                                        that changed in Postgres (new rows get new Airtable IDs, listed), clear the copy.
 //   cli.js airtable-area status          where each table lives, rows, rows still written to Airtable after the move.
+// Step 3: a bridged table (Emails, Reply Agent Events) moves differently: see bridge.ts (copy from the Airtable copy,
+// reads switch, writes keep going to Airtable first; back = reads switch back, nothing to write).
 // After a move the engine also checks every 5 minutes for rows something else still adds in Airtable (a cloud agent
 // session, an automation) and copies them in, so nothing is lost; status names them so that writer can be switched.
 import type { Db } from '../db/pool.js';
 import type { AirtableClient } from '../providers/airtable.js';
 import { AREA_TABLES, areaTable, type AreaTable } from './spec.js';
 import { AreaStore, normalize, type Q } from './store.js';
+import { moveBridged, copyFromMirror } from './bridge.js';
 
 export type RawAt = Pick<AirtableClient, 'listPage' | 'list' | 'create' | 'update'>;
-export interface MoveOpts { waitMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => Date; log?: (s: string) => void; writersSwitched?: boolean }
+export interface MoveOpts { waitMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => Date; log?: (s: string) => void }
 const sleep0 = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const ids = (t: AreaTable) => t.fields.map((f) => f.id);
 
-/** Reply Agent Events is written by n8n and the OOO Airtable automation, not by the engine: those must write to the
- *  engine first, or their rows would land in Airtable only (copied in later, but their own reads would miss rows). */
-export const EVENTS_WRITERS = 'Dulcy Reply Agent Events is written by n8n (5 workflows) and the "OOO send subsequence email" Airtable automation, not by the engine. Switch those writers first, then move it with --writers-switched.';
 
 async function readAll(at: RawAt, t: AreaTable, formula: string | undefined, each: (r: { id: string; fields: Record<string, unknown>; createdTime?: string }) => Promise<void>): Promise<number> {
   let offset: string | undefined; let n = 0;
@@ -42,8 +42,13 @@ export async function moveTable(db: Db, at: RawAt, key: string, o: MoveOpts = {}
   const t = areaTable(key);
   if (!t) return { ok: false, message: `Unknown table "${key}". Use one of: ${AREA_TABLES.map((x) => x.key).join(', ')}.` };
   if ((await areaStateOf(db, t))?.state === 'postgres') return { ok: false, message: `${t.name} is already in Postgres.` };
-  if (t.key === 'events' && !o.writersSwitched) return { ok: false, message: EVENTS_WRITERS };
   const now = o.now ?? (() => new Date()); const log = o.log ?? (() => undefined);
+  if (t.bridge) {
+    // Step 3: Emails, Reply Agent Events. Reads move; writes keep going to Airtable first (bridge.ts).
+    let r: { copied: number; caughtUp: number };
+    try { r = await moveBridged(db, at, t, { now, log }); } catch (e) { return { ok: false, message: String((e as Error).message ?? e) }; }
+    return { ok: true, copied: r.copied, caughtUp: r.caughtUp, message: `${t.name} now reads from Postgres (bridged: writes still go to Airtable first, Airtable's changes are pulled in every 30 s): ${r.copied} rows copied, ${r.caughtUp} changed since the copy and read again.` };
+  }
   const store = new AreaStore(db, { now });
   const t0 = now();
   // A copy left from an earlier try is replaced by what Airtable has now.
@@ -79,6 +84,12 @@ export async function moveBack(db: Db, at: RawAt, key: string, o: MoveOpts = {})
   const st = await areaStateOf(db, t);
   if (st?.state !== 'postgres') return { ok: false, message: `${t.name} is not in Postgres.` };
   const log = o.log ?? (() => undefined);
+  if (t.bridge) {
+    // Bridged: Airtable already has every write; only the reads go back.
+    await db.query(`UPDATE agent_area_tables SET state='airtable', back_at=now(), note='back', updated_at=now() WHERE table_id=$1`, [t.id]);
+    await db.query(`DELETE FROM agent_area WHERE table_id=$1`, [t.id]);
+    return { ok: true, updated: 0, created: [], message: `${t.name} reads from Airtable again (it was bridged, so Airtable already had every write).` };
+  }
   await db.query(`UPDATE agent_area_tables SET state='airtable', back_at=now(), updated_at=now() WHERE table_id=$1`, [t.id]);
   log(`${t.name} switched back to Airtable. Waiting ${Math.round((o.waitMs ?? 30_000) / 1000)} s for the last Postgres writes…`);
   await (o.sleep ?? sleep0)(o.waitMs ?? 30_000);
@@ -107,7 +118,7 @@ export async function copyLateRows(db: Q, now = new Date()): Promise<{ table: st
   const out: { table: string; rows: { id: string; title: string }[] }[] = [];
   const store = new AreaStore(db, { now: () => now });
   for (const st of (await db.query(`SELECT table_id, moved_at FROM agent_area_tables WHERE state='postgres'`)).rows) {
-    const t = areaTable(st.table_id); if (!t) continue;
+    const t = areaTable(st.table_id); if (!t || t.bridge) continue; // bridged tables are pulled every 30 s instead
     const late = (await db.query(
       `SELECT m.rec_id, m.fields, m.created_time FROM at_mirror m
         WHERE m.table_id=$1 AND m.created_time > $2::timestamptz - interval '1 hour'
@@ -141,19 +152,27 @@ export function startAreaLateRows(db: Db, signal: AbortSignal, everyMs = 5 * 60_
   signal.addEventListener('abort', () => clearInterval(id), { once: true });
 }
 
-export interface AreaStatusLine { key: string; name: string; state: string; movedAt: string | null; rows: number; madeHere: number; late: number; lastLate: string | null; airtableCopyRows: number }
+export interface AreaStatusLine { key: string; name: string; state: string; movedAt: string | null; rows: number; madeHere: number; late: number; lastLate: string | null; airtableCopyRows: number; bridge: boolean; bridgeAt: string | null; bridgePulled: number; bridgeError: string }
 export async function areaStatus(db: Q): Promise<AreaStatusLine[]> {
   const st = new Map((await db.query(`SELECT * FROM agent_area_tables`)).rows.map((r: any) => [r.table_id, r]));
   const counts = new Map((await db.query(`SELECT table_id, count(*)::int AS n, count(*) FILTER (WHERE origin='pg')::int AS pg FROM agent_area GROUP BY table_id`)).rows.map((r: any) => [r.table_id, r]));
   const mirror = new Map((await db.query(`SELECT table_id, count(*)::int AS n FROM at_mirror WHERE table_id = ANY($1::text[]) GROUP BY table_id`, [AREA_TABLES.map((t) => t.id)])).rows.map((r: any) => [r.table_id, r.n]));
   return AREA_TABLES.map((t) => {
     const s: any = st.get(t.id); const c: any = counts.get(t.id);
-    return { key: t.key, name: t.name, state: s?.state ?? 'airtable', movedAt: s?.moved_at ? new Date(s.moved_at).toISOString() : null, rows: c?.n ?? 0, madeHere: c?.pg ?? 0, late: s?.late_rows ?? 0, lastLate: s?.last_late_at ? new Date(s.last_late_at).toISOString() : null, airtableCopyRows: mirror.get(t.id) ?? 0 };
+    return { key: t.key, name: t.name, state: s?.state ?? 'airtable', movedAt: s?.moved_at ? new Date(s.moved_at).toISOString() : null, rows: c?.n ?? 0, madeHere: c?.pg ?? 0, late: s?.late_rows ?? 0, lastLate: s?.last_late_at ? new Date(s.last_late_at).toISOString() : null, airtableCopyRows: mirror.get(t.id) ?? 0,
+      bridge: t.bridge === true, bridgeAt: s?.bridge_at ? new Date(s.bridge_at).toISOString() : null, bridgePulled: s?.bridge_pulled ?? 0, bridgeError: s?.bridge_error ?? '' };
   });
 }
 
-/** The formulas the engine uses on each table (with sample values), for the check. */
-export const CHECK_FORMULAS: Record<string, { formula: string; sortField?: string; sortDesc?: boolean }[]> = {
+export type CheckFormula = { formula: string; sortField?: string; sortDesc?: boolean };
+/** The formulas the engine uses on each table (with sample values), for the check. The Emails ones are built by the
+ *  engine's own code (checkEmails.ts, loaded only here: those modules import half the engine). */
+export async function checkFormulas(key: string): Promise<CheckFormula[]> {
+  if (key === 'emails') return (await import('./checkEmails.js')).emailsCheckFormulas();
+  return CHECK_FORMULAS[key] ?? [];
+}
+
+const CHECK_FORMULAS: Record<string, CheckFormula[]> = {
   decisions: [
     { formula: `{Status}='New'` }, { formula: `{Status}='Waiting'` }, { formula: `{Status}='Approved'` },
     { formula: `OR({Status}='New',{Status}='Waiting')` },
@@ -196,10 +215,13 @@ export async function checkTable(db: Db, at: RawAt, key: string, now = new Date(
     await c.query('BEGIN');
     await c.query(`DELETE FROM agent_area WHERE table_id=$1`, [t.id]);
     const store = new AreaStore(c as unknown as Q, { now: () => now });
-    const rows = (await c.query(`SELECT rec_id, fields, created_time FROM at_mirror WHERE table_id=$1`, [t.id])).rows;
-    for (const r of rows) await store.putCopied(t.id, { id: r.rec_id, fields: r.fields ?? {}, createdTime: r.created_time ? new Date(r.created_time).toISOString() : undefined }, 'airtable', true);
-    for (const q of CHECK_FORMULAS[t.key] ?? []) {
-      const max = 1000;
+    if (t.bridge) await copyFromMirror(c as unknown as Q, t); // 42k Emails rows: one SQL copy, as Airtable stored them
+    else {
+      const rows = (await c.query(`SELECT rec_id, fields, created_time FROM at_mirror WHERE table_id=$1`, [t.id])).rows;
+      for (const r of rows) await store.putCopied(t.id, { id: r.rec_id, fields: r.fields ?? {}, createdTime: r.created_time ? new Date(r.created_time).toISOString() : undefined }, 'airtable', true);
+    }
+    for (const q of await checkFormulas(t.key)) {
+      const max = t.bridge ? 10_000 : 1000; // Emails formulas can match thousands of its 42k rows
       const a = await at.list(t.id, q.formula, [t.fields[0].id], max, { sortField: q.sortField, sortDesc: q.sortDesc });
       const p = await store.list(t.id, q.formula, [t.fields[0].id], max, { sortField: q.sortField, sortDesc: q.sortDesc });
       const A = new Set(a.map((x) => x.id)), P = new Set(p.map((x) => x.id));

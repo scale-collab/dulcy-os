@@ -204,7 +204,7 @@ async function main() {
     } else if (cmd === 'airtable-area') {
       // Airtable → Postgres step 2, "agent area" (Alex 2026-12-11): Decisions, Activity Log, System Issues, Reply Agent
       // Events. status | check <table> (read-only compare) | move <table> | back <table>. Tables: decisions, activity,
-      // issues, events. Nothing moves until `move` is run (src/agentArea/move.ts).
+      // issues, events, emails (events and emails are bridged: step 3). Nothing moves until `move` is run (src/agentArea/move.ts).
       const mv = await import('./agentArea/move.js');
       const { createAirtableClient } = await import('./providers/airtable.js');
       const raw = () => {
@@ -223,14 +223,15 @@ async function main() {
         console.log(r.message);
         if (!r.ok) process.exitCode = 1;
       } else if (sub === 'move' || sub === 'back') {
-        const o = { log: (x: string) => console.log(x), writersSwitched: args.includes('--writers-switched') };
+        const o = { log: (x: string) => console.log(x) };
         const r = sub === 'move' ? await mv.moveTable(db, raw(), which, o) : await mv.moveBack(db, raw(), which, o);
         console.log(r.message);
         if ('created' in r && r.created?.length) for (const c of r.created) console.log(`  ${c.from} is now ${c.to} in Airtable`);
         if (!r.ok) process.exitCode = 1;
       } else {
         for (const l of await mv.areaStatus(db)) {
-          console.log(`${l.name.padEnd(26)} ${l.state === 'postgres' ? `POSTGRES since ${l.movedAt}` : 'Airtable'}  ${l.rows} rows in Postgres${l.madeHere ? ` (${l.madeHere} made there)` : ''}, Airtable copy ${l.airtableCopyRows}${l.late ? `, ${l.late} still written to Airtable after the move (last ${l.lastLate})` : ''}`);
+          console.log(`${l.name.padEnd(26)} ${l.state === 'postgres' ? `POSTGRES since ${l.movedAt}` : 'Airtable'}  ${l.rows} rows in Postgres${l.madeHere ? ` (${l.madeHere} made there)` : ''}, Airtable copy ${l.airtableCopyRows}${l.late ? `, ${l.late} still written to Airtable after the move (last ${l.lastLate})` : ''}`
+            + (l.bridge && l.state === 'postgres' ? `\n${''.padEnd(27)}bridge: writes go to Airtable first; last pull ${l.bridgeAt ?? 'not yet'}, ${l.bridgePulled} rows pulled in${l.bridgeError ? `, LAST PULL FAILED: ${l.bridgeError}` : ''}` : ''));
         }
       }
     } else if (cmd === 'sheets-share-commenter') {

@@ -167,13 +167,44 @@ function addTo(d: Date, n: number, unitRaw: string): Date {
 
 /** A field's value for a formula, as Airtable shows it: dates as dates, links as the linked records' names. */
 function fieldVal(f: AreaField, row: Row, ctx: EvalCtx): Val {
+  // A formula that uses NOW()/TODAY() is worked out now, not read from the last time Airtable stored it.
+  if (f.type === 'formula' && f.volatile && f.formula) return evaluate(parsedFormula(f.formula), row, ctx);
   const raw = row.fields[f.id];
   if (raw === undefined || raw === null || raw === '') return null;
-  if (f.type === 'number') return typeof raw === 'number' ? raw : Number(raw);
-  if (f.type === 'dateTime') return toDate(String(raw));
-  if (f.type === 'multipleRecordLinks') return (Array.isArray(raw) ? raw : [raw]).map((id) => ctx.linkName?.(String(id)) ?? String(id));
+  switch (f.type) {
+    case 'number': case 'percent': case 'currency': return typeof raw === 'number' ? raw : Number(raw);
+    case 'dateTime': case 'date': case 'lastModifiedTime': case 'createdTime': return toDate(String(raw));
+    case 'checkbox': return raw === true || raw === 1 || raw === 'true' ? 1 : null;
+    case 'multipleRecordLinks': return (Array.isArray(raw) ? raw : [raw]).map((id) => ctx.linkName?.(String(id)) ?? String(id));
+    case 'multipleLookupValues': return (Array.isArray(raw) ? raw : [raw]).map((x) => (x && typeof x === 'object' ? String((x as { name?: unknown }).name ?? '') : (x as Val)));
+    case 'aiText': return raw && typeof raw === 'object' ? ((raw as { value?: unknown }).value as Val) ?? null : String(raw);
+    case 'button': return raw && typeof raw === 'object' ? String((raw as { label?: unknown }).label ?? '') : String(raw);
+    case 'formula':
+      if (f.result === 'number') return typeof raw === 'number' ? raw : Number(raw);
+      if (f.result === 'date') return toDate(String(raw));
+      break;
+  }
   if (typeof raw === 'object') return String((raw as { name?: unknown }).name ?? '');
   return String(raw);
+}
+
+const FORMULAS = new Map<string, Node>();
+/** A field's own formula, parsed once. */
+function parsedFormula(src: string): Node {
+  let n = FORMULAS.get(src);
+  if (!n) { n = parse(src); FORMULAS.set(src, n); }
+  return n;
+}
+
+/** A volatile formula field's value as Airtable would return it (dates as ISO text). */
+export function volatileValue(f: AreaField, row: Row, ctx: EvalCtx): unknown {
+  const v = fieldVal(f, row, ctx);
+  if (v === null || v === undefined) return undefined;
+  if (isDate(v)) return Number.isNaN(v.getTime()) ? undefined : v.toISOString();
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (Array.isArray(v)) return v;
+  const str = toStr(v);
+  return str === '' ? undefined : str;
 }
 
 export function evaluate(n: Node, row: Row, ctx: EvalCtx): Val {
@@ -219,7 +250,15 @@ function call(fn: string, args: Node[], row: Row, ctx: EvalCtx): Val {
     }
     case 'RECORD_ID': return row.id;
     case 'CREATED_TIME': return row.createdTime;
-    case 'LAST_MODIFIED_TIME': return row.modifiedAt;
+    case 'LAST_MODIFIED_TIME': {
+      // LAST_MODIFIED_TIME({field}): the table's own "last modified" field that watches exactly that field, when there is one.
+      if (args[0]?.k === 'field') {
+        const target = areaField(ctx.table, args[0].name);
+        const watch = target && ctx.table.fields.find((x) => x.type === 'lastModifiedTime' && x.refs?.length === 1 && x.refs[0] === target.id);
+        if (watch) return toDate(String(row.fields[watch.id] ?? '')) ?? null;
+      }
+      return row.modifiedAt;
+    }
     case 'NOW': return ctx.now;
     case 'TODAY': return new Date(Math.floor(ctx.now.getTime() / DAY) * DAY);
     case 'DATEADD': { const d = toDate(ev(0)); return d ? addTo(d, toNum(ev(1)), s(2) || 'days') : null; }
@@ -305,7 +344,10 @@ export function safeId(id: string): string {
   if (!/^fld[A-Za-z0-9]{14}$/.test(id)) throw bad(`bad field id ${id}`);
   return id;
 }
-const TEXTY = new Set(['singleLineText', 'multilineText', 'url', 'singleSelect']);
+const TEXTY = new Set(['singleLineText', 'multilineText', 'url', 'singleSelect', 'email', 'phoneNumber', 'richText']);
+/** Stored as text in Postgres, so SQL can compare it (a NOW()/TODAY() formula is not stored: it is worked out at read). */
+const texty = (f: AreaField) => TEXTY.has(f.type) || (f.type === 'formula' && !f.volatile && f.result === 'text');
+const datey = (f: AreaField) => ['dateTime', 'lastModifiedTime', 'createdTime'].includes(f.type) || (f.type === 'formula' && !f.volatile && f.result === 'date');
 
 /**
  * SQL (on table agent_area: rec_id, created_time, modified_at, fields) for the parts of the formula Postgres can check.
@@ -316,19 +358,20 @@ export function pushdown(n: Node, table: AreaTable, now: Date, params: unknown[]
   const conj = (x: Node): Node[] => (x.k === 'call' && x.fn === 'AND' ? x.args.flatMap(conj) : [x]);
   const where: string[] = [];
   let complete = true;
+  const st = { exact: true };
   for (const c of conj(n)) {
-    const sql = one(c, table, now, params);
+    const sql = one(c, table, now, params, st);
     if (sql === null) complete = false; else if (sql !== 'TRUE') where.push(sql);
   }
-  return { where, complete };
+  return { where, complete: complete && st.exact };
 }
 
-function one(n: Node, table: AreaTable, now: Date, params: unknown[]): string | null {
+function one(n: Node, table: AreaTable, now: Date, params: unknown[], st: { exact: boolean } = { exact: true }): string | null {
   const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
   if (n.k === 'call' && n.fn === 'TRUE' && !n.args.length) return 'TRUE';
   if (n.k === 'call' && (n.fn === 'AND' || n.fn === 'OR') && n.args.length) {
     const save = params.length;
-    const parts = n.args.map((a) => one(a, table, now, params));
+    const parts = n.args.map((a) => one(a, table, now, params, st));
     if (parts.some((x) => x === null)) { params.length = save; return null; }
     return `(${parts.join(n.fn === 'AND' ? ' AND ' : ' OR ')})`;
   }
@@ -336,7 +379,7 @@ function one(n: Node, table: AreaTable, now: Date, params: unknown[]): string | 
     const [fNode, lit] = n.a.k === 'field' && n.b.k === 'str' ? [n.a, n.b] : n.b.k === 'field' && n.a.k === 'str' ? [n.b, n.a] : [null, null];
     if (fNode && lit) {
       const f = areaField(table, fNode.name);
-      if (!f || !TEXTY.has(f.type)) return null;
+      if (!f || !texty(f)) return null;
       // Field IDs come from the fixed spec (checked below), so they go in the SQL as written: the expression indexes apply.
       const col = `(fields->>'${safeId(f.id)}')`;
       if (lit.v === '') return n.op === '=' ? `coalesce(${col},'') = ''` : `coalesce(${col},'') <> ''`;
@@ -357,7 +400,10 @@ function one(n: Node, table: AreaTable, now: Date, params: unknown[]): string | 
     if (x.k === 'field') {
       const f = areaField(table, x.name);
       // Dates are stored as ISO text (always toISOString()), so text order is time order.
-      if (f?.type === 'dateTime') return `(fields->>'${safeId(f.id)}') ${cmp} ${p(at.toISOString())}`;
+      if (f && datey(f)) return `(fields->>'${safeId(f.id)}') ${cmp} ${p(at.toISOString())}`;
+      // Date-only fields (YYYY-MM-DD): a day-wide superset (the exact test runs on each row after).
+      if (f && f.type === 'date') st.exact = false;
+      if (f && f.type === 'date') return `(fields->>'${safeId(f.id)}') ${cmp}= ${p(at.toISOString().slice(0, 10))}`;
     }
     return null;
   }

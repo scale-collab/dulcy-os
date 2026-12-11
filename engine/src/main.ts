@@ -19,6 +19,7 @@ import { startMirror } from './airtable/mirror.js';
 import { startMirrorFiles } from './airtable/mirrorFiles.js';
 import { AreaStore, setAgentArea } from './agentArea/store.js';
 import { startAreaLateRows } from './agentArea/move.js';
+import { startAreaBridge } from './agentArea/bridge.js';
 import { aiUsageSink } from './hq/aiSpend.js';
 
 const cfg = loadConfig();
@@ -74,6 +75,8 @@ if (cfg.airtableMirrorOn && cfg.airtableApiKey) {
 }
 // Rows something still writes to a moved table in Airtable are copied in every 5 minutes (and logged).
 startAreaLateRows(db, stop.signal);
+// Step 3: Emails and Reply Agent Events, once moved, pull what n8n and the Airtable automations change (every 30 s).
+if (rawAt) startAreaBridge(db, rawAt, stop.signal);
 // Copy-change cards drawn like the copy card (Alex 2026-12-08): open ones made earlier are redrawn once at start.
 if (cfg.airtableApiKey) {
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
