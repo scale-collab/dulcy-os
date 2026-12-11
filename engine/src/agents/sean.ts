@@ -492,7 +492,8 @@ export const seanDraftStage: Stage = async (ctx) => {
           const name = val(f[EF.leadName]), co = val(f[EF.company]);
           const who = name && co ? `${name} at ${co}` : name || co || 'A prospect';
           await queueUrgent(ctx.db, cfg, {
-            type: 'ready_to_sign', agent: 'Echo', key: `ready:${r.id}:${replyAt}`, ref: r.id, link: `thread/${r.id}`,
+            type: 'ready_to_sign', agent: 'Cole', // Echo spots it; Cole (sales and closing) calls (Alex 2026-12-11)
+            key: `ready:${r.id}:${replyAt}`, ref: r.id, link: `thread/${r.id}`,
             what: `${who}, from the ${client.name} campaign, says they're ready to sign and want to get started`,
             need: action === 'reply' ? 'My reply is waiting for your approval, and they need the contract and onboarding next' : 'They need the contract and onboarding next; I need your input on the reply',
           });
