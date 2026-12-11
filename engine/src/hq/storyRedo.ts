@@ -2,7 +2,8 @@
 // made-up numbers, an invented call to action and photos from the deleted "Story Used" folder. Every 5 minutes the
 // engine writes such drafts again with the new writer (the same as pressing "Write again"): only main-channel
 // sequences waiting for review, not approved or posted, dated today or later, at most MAX_REDO a pass so the paid
-// calls stay small. The new writer's notes start with "Written from the video", so a redone sequence is never picked
+// calls stay small. The current writer's notes start with "Written v2" (2026-12-11: Alex's text style, photo check, day
+// types; drafts from the older writers are redone once), so a redone sequence is never picked
 // again; one the new writer cannot do becomes Failed and is left for Alex.
 import type { Config } from '../config.js';
 import type { Db } from '../db/pool.js';
@@ -12,7 +13,7 @@ import { SQ, STORY_CHANNEL, STORY_SEQ, decideStory, type StoryDeps } from './con
 
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();
 export const MAX_REDO = 3;
-export const NEW_WRITER = /^Written from the video/;
+export const NEW_WRITER = /^Written v2/;
 
 /** The sequences to write again, oldest date first. */
 export async function oldStories(at: Pick<HqAirtable, 'list'>, today: string): Promise<string[]> {

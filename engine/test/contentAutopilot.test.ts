@@ -306,35 +306,15 @@ test('autopilotClipsAndPosts: written posts are approved and timed; Reddit, Blog
   assert.equal(CONTENT.length > 0, true);
 });
 
-test('autopilotClipsAndPosts: a main video gets its story sequences once after the posts are timed; a failed try retries 3 times and never blocks', async () => {
-  const main = (extra: Record<string, unknown>) => ({ ...edited, [CF.channel]: 'Alex Woung', [XF.shortJobState]: 'Clips Ready', [XF.distributionRecords]: ['recD1AAAAAAAAAAAA'], ...extra });
-  const fakeAt = (video: Record<string, unknown>) => {
-    const created: string[] = [];
-    return { created, at: {
-      get: async () => ({ id: ID, fields: video }), update: async () => {}, list: async () => [],
-      create: async () => { const id = `recS${String(created.length).padStart(13, '0')}`; created.push(id); return id; },
-    } };
-  };
-  const ran = ['auto_shortClips', 'auto_posts', 'auto_schedule'];
-  const ok = fakeAt(main({ [CF.transcript]: 'We talk about cold email.' }));
-  const { db, logs } = fakeDb({ ran, approved: true });
+test('autopilotClipsAndPosts: a video no longer makes story sequences (Alex 2026-12-11: stories are one weekly job)', async () => {
+  const video = { ...edited, [CF.channel]: 'Alex Woung', [XF.shortJobState]: 'Clips Ready', [XF.distributionRecords]: ['recD1AAAAAAAAAAAA'], [CF.transcript]: 'We talk about cold email.' };
+  const created: string[] = [];
+  const at = { get: async () => ({ id: ID, fields: video }), update: async () => {}, list: async () => [], create: async () => { created.push('x'); return 'recS0000000000000'; } };
+  const { db, logs } = fakeDb({ ran: ['auto_shortClips', 'auto_posts', 'auto_schedule'], approved: true });
   const fetchImpl = (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
-  assert.equal(await autopilotClipsAndPosts({ at: ok.at as any, db, cfg: {} as Config, now: NOW, fetchImpl }, ID), 'story sequences started');
-  assert.ok(ok.created.length >= 1);
-  assert.ok(logs.some((l) => l.action === 'auto_stories'));
-  const n = ok.created.length;
-  assert.equal(await autopilotClipsAndPosts({ at: ok.at as any, db, cfg: {} as Config, now: NOW, fetchImpl }, ID), 'done');
-  assert.equal(ok.created.length, n, 'made once only');
-  // Nothing to write from yet: no rows, the flow goes on, tried again next tick, at most 3 times.
-  const bare = fakeAt(main({}));
-  const f2 = fakeDb({ ran, approved: true });
-  for (let i = 0; i < 5; i++) assert.equal(await autopilotClipsAndPosts({ at: bare.at as any, db: f2.db, cfg: {} as Config, now: NOW }, ID), 'done');
-  assert.equal(bare.created.length, 0);
-  assert.equal(f2.logs.filter((l) => l.action === 'auto_storiesTry').length, 3);
-  // A raw video never gets stories.
-  const raw = fakeAt({ ...main({ [CF.transcript]: 'x' }), [CF.channel]: 'Alex Woung Raw' });
-  assert.equal(await autopilotClipsAndPosts({ at: raw.at as any, db: fakeDb({ ran, approved: true }).db, cfg: {} as Config, now: NOW }, ID), 'done');
-  assert.equal(raw.created.length, 0);
+  assert.equal(await autopilotClipsAndPosts({ at: at as any, db, cfg: {} as Config, now: NOW, fetchImpl }, ID), 'done');
+  assert.equal(created.length, 0);
+  assert.ok(!logs.some((l) => /auto_stories/.test(l.action)));
 });
 
 test('autopilotClipsAndPosts: no transcript or script → the words of the video\'s clips are used, and an old "not started" line does not block the posts', async () => {

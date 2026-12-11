@@ -1334,14 +1334,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (im && im[2] === 'post-all' && req.method === 'POST') {
           if (!owner) { json(res, 403, { error: 'only Alex can post' }); return true; }
           const r = await postEverywhere(runDeps(), im[1]);
-          // Story sequences (Alex 2026-12-06): approving a main video's posts also makes its stories, once.
-          // Raw videos, videos that have them already, or no publish date: skipped quietly.
-          let stories = '';
-          if (r.status === 200) {
-            const st = await makeStories(runDeps(), im[1], { auto: true }).catch((e) => ({ status: 500, error: String((e as Error).message ?? e) } as { status: number; error?: string; message?: string }));
-            if (st.status === 200 && st.message) stories = st.message;
-            else if (st.status !== 409 || /publish date|script, transcript/.test(st.error ?? '')) stories = st.error ? `Story sequences not made: ${st.error}` : '';
-          }
+          // Stories are no longer made per video (Alex 2026-12-11): Sienna writes each week's stories on Friday (storyWeek.ts).
+          const stories = '';
           json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message, results: r.results, stories });
           return true;
         }

@@ -195,6 +195,22 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     }
   }
 
+  // Sienna's weekly stories card (Alex 2026-12-11: "if I say on Sunday… she comes back to me only editing Sunday's"): the
+  // days the notes name are rewritten (none named = the whole week); this same card updates when they are back.
+  if (card.action === 'Approve Story Week') {
+    if (!d.owner) return { status: 403, error: 'only Alex changes the week\'s stories' };
+    let input: Record<string, unknown> = {};
+    try { input = JSON.parse(String((r.fields as any)[DF.actionInput] ?? '{}')); } catch { input = {}; }
+    const { reviseWeek } = await import('./storyWeek.js');
+    const { contentJobActive, startContentJob } = await import('./contentJobs.js');
+    const engine = { start: (kind: any, vid: string, inp?: Record<string, unknown>) => startContentJob(d.db, kind, vid, inp ?? {}, 'Sienna (your notes)'), active: (vid: string) => contentJobActive(d.db, vid) };
+    const rw = await reviseWeek({ at: d.at as any, db: d.db, cfg: d.cfg, engine }, input, text, by);
+    if (!rw.started) return { status: 409, error: 'Nothing was rewritten (those days are posted or being written). Try again in a minute.' };
+    const note = `Sienna is rewriting ${rw.days.join(', ')} with your notes; the other days stay as they are. This card updates when ${rw.started === 1 ? 'it is' : 'they are'} back (a few minutes).`;
+    const s = await save(d.db, id, 'Sienna', text, by, 'revise', note);
+    return { status: 200, routed: 'revise', note, closed: false, ...(await lock('inplace', 'Sienna', { monday: String(input.monday ?? '') })), feedback: s.feedback };
+  }
+
   // Every other card (Alex 2026-12-07: universal): the registry says how its input is re-planned (cardReplan.ts).
   const agent = card.agent || 'Ada';
   const ask = defaultAsk(d.cfg);

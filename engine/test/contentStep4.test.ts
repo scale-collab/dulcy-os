@@ -199,6 +199,8 @@ before(async () => {
   db = createPool(url!);
   await migrate(db);
   await db.query(`DELETE FROM story_guides`);
+  await db.query(`DELETE FROM story_photo_checks`);
+  await db.query(`DELETE FROM story_photo_claims`);
   air = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -225,6 +227,7 @@ function cfg(extra: Record<string, string> = {}): Config {
 }
 async function ctxFor(extra: Record<string, string> = {}) {
   await db.query(`DELETE FROM jobs WHERE kind='content.story' AND record_id=$1`, [SEQ]);
+  await db.query(`DELETE FROM story_photo_checks`); await db.query(`DELETE FROM story_photo_claims`);
   const job = (await db.query(`INSERT INTO jobs (kind, record_id, input, dry_run, status, attempts, max_attempts) VALUES ('content.story',$1,$2,false,'running',1,1) RETURNING *`, [SEQ, { video: VID }])).rows[0] as Job;
   return new JobContext(db, cfg(extra), job);
 }
@@ -428,4 +431,37 @@ test('content.story: one guide per video even when its sequences are written at 
   assert.equal(await c.claim(), false);
   await db.query(`UPDATE story_guides SET updated_at = now() - interval '11 minutes' WHERE video_id=$1`, [vid]);
   assert.equal(await c.claim(), true, 'a claim stuck over 10 minutes is taken over');
+});
+
+test('content.story v2 (2026-12-11): the day type, no photo used within 4 weeks, trading screenshots skipped, photos claimed', { skip }, async () => {
+  created = [];
+  tables = {
+    [STORY_SEQ]: {
+      [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true },
+      recSEQBEFORE00001: { [SQ.name]: 'Other · Story 1', [SQ.date]: '2026-12-08', [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v2 (Credibility day). Topic: "Why replies stall".' },
+    },
+    [CONTENT]: { [VID]: { [CF.title]: 'My video', [CF.transcript]: 'the words' } },
+    [STORY_FRAMES]: {
+      recOLDFRAME000001: { [FR.photo]: `https://next.frame.io/project/${P}/PH4`, [FR.at]: '2026-11-20T14:00:00.000Z' },
+      recOLDFRAME000002: { [FR.photo]: `https://next.frame.io/project/${P}/PH6`, [FR.at]: '2026-12-30T14:00:00.000Z', [FR.status]: 'Needs Changes' },
+    },
+  };
+  const net = fakes(8, plan);
+  try {
+    const ctx = await ctxFor();
+    const trading = { kind: 'trading', alex: false, use: true, crop: null, quality: 8, reason: 'NVIDIA chart' };
+    for (const id of ['PH0', 'PH1']) await db.query(`INSERT INTO story_photo_checks (photo_id, result) VALUES ($1,$2)`, [id, JSON.stringify(trading)]);
+    await db.query(`INSERT INTO story_photo_checks (photo_id, result) VALUES ('PH3',$1)`, [JSON.stringify({ ...trading, kind: 'personal', use: false })]);
+    await db.query(`INSERT INTO story_photo_claims (photo_id, seq_id, story_date) VALUES ('PH2','recSEQOTHER000001','2026-12-30')`);
+    await contentStoryStage(ctx);
+    const used = created.map((f) => String(f[FR.photo]).split('/').pop()).sort();
+    assert.deepEqual(used, ['PH5', 'PH6', 'PH7', 'loose'], 'PH4 (19 days before) and PH2 (claimed 21 days after) wait; PH0/PH1 trading and PH3 not usable; a replaced frame does not hold PH6');
+    assert.match(net.ai[0].input, /TODAY'S STORY TYPE: Educational\./, 'Wednesday is Educational');
+    assert.match(net.ai[0].input, /does NOT have to be about the video/);
+    assert.match(net.ai[0].input, /FRAME 1 opens a conversation.*poll question.*real question.*DM questions/);
+    assert.match(net.ai[0].input, /Already covered in the last 4 weeks and this week \(newest first\): Why replies stall\. Do not repeat/);
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /^Written v2 \(Educational day; .*Topic: "Week story"\..*none used within 28 days/);
+    const claims = (await db.query(`SELECT photo_id FROM story_photo_claims WHERE seq_id=$1 ORDER BY photo_id`, [SEQ])).rows.map((r) => r.photo_id);
+    assert.deepEqual(claims, ['PH5', 'PH6', 'PH7', 'loose']);
+  } finally { net.restore(); }
 });
