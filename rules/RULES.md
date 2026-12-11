@@ -1239,3 +1239,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Memory is a record, not a rule. If a memory line conflicts with a logged rule in this file, the newest logged rule wins.
 - Routine runs (Riley, Sienna) write one memory line per fix or finding and end with a short report to Alex's chat.
 - Why: Alex: "If I ask Riley 'what did you fix the other day?' it should know."
+
+### 2026-12-11: X and LinkedIn posts are scheduled inside X and LinkedIn once a day, not posted live every hour (Alex)
+- The Mac checks once a day (Sat-Thu 3:57 PM, Fri 5:10 PM, wakes at 3:55 PM daily) and schedules every new approved post with X's and LinkedIn's own Schedule feature, so posts go out with the Mac off (travel, plane). Chrome opens only when there is something new. A post already late is posted live. Details: `agents/mac-social-poster.md`.
+- Why: Alex: "I feel like that's a little stupid ... open it once and then schedule all the posts for the week ... have the Mac wake up and do the thing too, just like we did for Ledger ... so nothing gets interrupted."
