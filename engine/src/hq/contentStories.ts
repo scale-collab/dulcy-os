@@ -101,7 +101,7 @@ export interface StoryDeps { at: Pick<HqAirtable, 'get' | 'list' | 'create' | 'u
  * Start the writer for one sequence: the engine job content.story when CONTENT_ENGINE=on (step 4, 2026-12-07),
  * else the n8n webhook. ok = it started.
  */
-async function startWriter(d: StoryDeps, seqId: string, videoId: string): Promise<{ ok: boolean; status: number; via: string }> {
+export async function startWriter(d: StoryDeps, seqId: string, videoId: string): Promise<{ ok: boolean; status: number; via: string }> {
   if (d.engine) {
     const r = await d.engine.start('content.story', seqId, { video: videoId }).catch(() => 'failed');
     return { ok: r === 'queued' || r === 'already_active', status: r === 'queued' || r === 'already_active' ? 200 : 0, via: `engine content.story: ${r}` };

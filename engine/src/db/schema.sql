@@ -2158,6 +2158,16 @@ CREATE TABLE IF NOT EXISTS story_photo_claims (
 );
 CREATE INDEX IF NOT EXISTS story_photo_claims_date ON story_photo_claims (story_date);
 
+-- The weekly story job (2026-12-11): one row per week Sienna writes (Monday's date), its sequences and its one card.
+CREATE TABLE IF NOT EXISTS story_weeks (
+  monday        DATE PRIMARY KEY,
+  state         TEXT NOT NULL DEFAULT 'planning',
+  seq_ids       JSONB NOT NULL DEFAULT '[]'::jsonb,
+  decision_rec  TEXT,
+  note          TEXT NOT NULL DEFAULT '',
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Instagram story posts (2026-12-10): one row per Story Frames row the engine posted (or tried to); the claim that
 -- keeps a frame from being posted twice.
 CREATE TABLE IF NOT EXISTS story_posts (

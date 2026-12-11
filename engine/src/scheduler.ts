@@ -312,6 +312,8 @@ export function startScheduler(db: Db, cfg: Config, signal: AbortSignal): void {
     if (minutes % 5 === 2) void import('./hq/storyPoster.js').then((m) => m.storyPostTick(db, cfg)).catch(err);
     // Stories written before the new writer are written again by it (2026-12-10 catch-up; at most 3 a pass).
     if (minutes % 5 === 3) void import('./hq/storyRedo.js').then((m) => m.storyRedoTick(db, cfg)).catch(err);
+    // The weekly stories (Alex 2026-12-11): Friday 6 PM New York, Sienna writes next week's and posts one card for it.
+    if (minutes % 5 === 4) void import('./hq/storyWeek.js').then((m) => m.storyWeekTick(db, cfg)).catch(err);
     if (minutes % 60 === 7) void import('./providers/frameio.js').then((m) => m.frameioKeepAlive(db, cfg)).catch(err);
     if (minutes++ % 60 === 0) void pruneHookEvents(db).catch(err);
   };

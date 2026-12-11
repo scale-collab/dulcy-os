@@ -71,8 +71,8 @@ export function storyPrompt(o: { count: number; mode: string; framework: string;
     `Use ${o.count} frames. Mode: ${o.mode}. Framework: ${o.framework}.`,
     `TODAY'S STORY TYPE: ${day.type}. ${day.how}`,
     'The sequence does NOT have to be about the video below: the video is material to draw ideas, lessons and facts from. Write what fits today\'s story type for business owners who want more sales calls.',
-    ...(o.recent?.length ? [`The stories of the days before were about: ${o.recent.join(' | ')}. Pick a different angle and topic.`] : []),
-    'FRAME 1 is a poll: a simple question with two short answers people reply with (example: "Quick poll: do you write your own cold emails? Reply YES or NO"). Role "Hook / Poll", interactive element "Question".',
+    ...(o.recent?.length ? [`Already covered in the last 4 weeks and this week (newest first): ${o.recent.join(' | ')}. Do not repeat these topics or angles: find a new one.`] : []),
+    'FRAME 1 opens a conversation (the SOP: the first story gets the most views). Usually a poll question with two short answers people reply with ("Quick poll: do you write your own cold emails? Reply YES or NO"), or a real question ("If you\'re struggling with cold email right now, what\'s the #1 thing?"), or an invite to DM questions about the topic. Never silly. Role "Hook / Poll", interactive element "Question".',
     'Follow these rules: keep every frame to 1-2 short sentences or at most 3 bullets; avoid AI-sounding hype; do not hard sell unless mode is Promotional; end with a natural reply or DM call to action.',
     'TRUTH RULE: use only facts, numbers, results, examples and stories that are in the source material below. Never invent a number, percentage, result, client, timeframe, price, guarantee or offer (no "$0", "pay nothing", "17 meetings" unless the source says it). If the source has no number for a point, make the point without a number.',
     `CALL TO ACTION: the only thing you may offer is this real asset: ${o.asset}. Never offer a checklist, template, guide, audit, call or anything else that does not exist. Example: "Full breakdown in the video: link in bio" or "Reply VIDEO and I'll send it".`,
@@ -354,10 +354,13 @@ export const contentStoryStage: Stage = async (ctx) => {
     const count = Math.max(4, Math.min(6, Number.isFinite(want) ? want : 5));
     const date = s(f[SQ.date]).slice(0, 10) || new Date().toISOString().slice(0, 10);
     storyWeek(date);
-    // The two days before: their topics, so three days in a row are never about the same thing (Alex 2026-12-11).
-    const before = [addDays(date, -1), addDays(date, -2)];
+    // What the stories of the last 4 weeks (and the rest of this week) were about, so the weekly job never writes the
+    // same thing again (Alex 2026-12-11: "I don't want it to create the same stuff over and over").
+    const from = addDays(date, -28), to = addDays(date, 6);
     const recent = (await at.list(STORY_SEQ, 'TRUE()', [SQ.name, SQ.notes, SQ.date, SQ.status], 2000))
-      .filter((r) => r.id !== seqId && before.includes(s(r.fields[SQ.date]).slice(0, 10)) && s(r.fields[SQ.status]) !== 'Failed').map((r) => s(r.fields[SQ.notes]).match(/Topic: "([^"]+)"/)?.[1] || s(r.fields[SQ.name])).filter(Boolean).slice(0, 4);
+      .filter((r) => { const d = s(r.fields[SQ.date]).slice(0, 10); return r.id !== seqId && d >= from && d <= to && s(r.fields[SQ.status]) !== 'Failed'; })
+      .sort((a, b) => s(b.fields[SQ.date]).localeCompare(s(a.fields[SQ.date])))
+      .map((r) => s(r.fields[SQ.notes]).match(/Topic: "([^"]+)"/)?.[1] ?? '').filter(Boolean).slice(0, 30);
     const write = async (callKey: string, fix?: string[]) => parseStoryPlan(await ctx.paid({
       callKey, provider: 'openai', units: 1,
       run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset, fix, date, recent }), text: { format: { type: 'json_object' } } }, 300_000),

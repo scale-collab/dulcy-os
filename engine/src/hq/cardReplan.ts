@@ -55,6 +55,7 @@ export const ACTION_REVISE: Record<string, { way: ReviseWay; inPlace: boolean; h
   'Mark PPC Invoice Paid': { way: 'routine', inPlace: false, how: 'Ledger redoes the billing run (money)' },
   'Send Reply': { way: 'reply', inPlace: true, how: 'the reply text is edited on the card' },
   'Approve Reply': { way: 'reply', inPlace: true, how: 'the reply text is edited on the card' },
+  'Approve Story Week': { way: 'generic', inPlace: true, how: 'Sienna rewrites only the days the notes name (decisionFeedback → storyWeek.reviseWeek); the same card updates' },
 };
 /** The revise path of a card action; unknown actions get the generic one (text + input, same card). Pure. */
 export const reviseWayFor = (action: string): ReviseWay => ACTION_REVISE[action || 'None']?.way ?? 'generic';
