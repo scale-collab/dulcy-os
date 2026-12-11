@@ -150,3 +150,12 @@ test('fallbacks (unit): blank and "Not Found" values get the FALLBACK phrase; th
   assert.deepEqual(report.CITY, { used: 2, leads: 3, phrase: 'your area' });
   assert.equal(built.tabWritePlan['Final Direct'].shouldWrite, true, 'the filled values are written to the sheet');
 });
+
+test('ID-only jobs (queued directly, no Lead List / campaign fields) fail with the real reason, not a prompt/sheet error', { skip }, async () => {
+  const e = await run('leadlist.enrich', { project: { id: REC } });
+  assert.equal(e.job.status, 'failed'); assert.match(e.job.error ?? '', /only the Lead List id, no fields/);
+  const q = await run('leadlist.qa', { project: { id: REC } });
+  assert.equal(q.job.status, 'failed'); assert.match(q.job.error ?? '', /only the Lead List id, no fields/);
+  const b = await run('campaign.build', { campaignRecordId: 'recY83D1cJcSD1ek2' });
+  assert.equal(b.job.status, 'failed'); assert.match(b.job.error ?? '', /only campaignRecordId/);
+});
