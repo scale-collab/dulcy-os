@@ -71,6 +71,8 @@ export const STORY_STYLE = [
   '• Every sentence on its own line with an empty line between lines (write "\\n\\n" between them). Short statements, first person, casual like a text message; starting a line in lowercase is fine.',
   '• Moves that work: set the scene ("Monday morning." "after a long week of building this..."; never invent a place, trip or event); stacked short lines ("Good food.\\n\\nGood people.\\n\\nGood talks."); a contrast ("Most people think this is impressive.\\n\\nBut the real question is: can you do it every month?"); say the viewer\'s problem back to them ("Your service is great.\\n\\nYou care about your clients.\\n\\nBut you never know where the next client comes from."); a real number said plainly ("One offer.\\n\\nOne list.").',
   '• Show proof, don\'t claim it: only real numbers and results from the source. Calm and sure, never bragging; no money or lifestyle claims the source does not give.',
+  '• Mix the length: some frames are ONE short line and let the photo talk ("Bought him some new gear." "life is incredible."); others carry 3 to 5 lines.',
+  '• A client or project win in three short lines: what they did, what happened, the result with its number and timeframe (only when the source gives all of it; no names unless the source names them). A ✅ / ❌ list is fine ("❌ No retainers\\n❌ No guesswork\\n✅ Paid up front").',
   '• Alexander\'s side: plain simple words, warm, like he talks to a friend who runs a business. No big words, no motivational quotes.',
 ].join('\n');
 
@@ -533,7 +535,7 @@ export const contentStoryStage: Stage = async (ctx) => {
         }
       } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v5 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v6 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {
