@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SQ, STORY_FRAMES, STORY_SEQ } from '../src/hq/contentStories.js';
-import { oldStories, redoOldStories } from '../src/hq/storyRedo.js';
+import { oldLayouts, oldStories, redoOldStories } from '../src/hq/storyRedo.js';
 
 const rec = (n: string) => `rec${n.padEnd(14, '0')}`;
 const OLD = 'Story copy, schedule, and unique approved Frame.io photo selections created.';
@@ -50,4 +50,18 @@ test('story catch-up: old-writer drafts are written again, oldest date first, 3 
   for (const id of ['A', 'B', 'C', 'D']) Object.assign(tables[STORY_SEQ][rec(id)], { [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v2 (Credibility day; numbers checked against the video).' });
   assert.equal(await redoOldStories(deps), 0);
   assert.equal(started.length, 4);
+});
+
+test('story catch-up: v2 sequences not posted yet get their words placed again once (layout v3, Alex 2026-12-11)', async () => {
+  const V2 = 'Written v2 (Mix day). Finished images: 5 of 5.';
+  const rows: Record<string, Record<string, unknown>> = {
+    [rec('A')]: seq('A', '2026-12-15', 'Needs Review', V2),
+    [rec('B')]: seq('B', '2026-12-14', 'Approved', V2),
+    [rec('DONE')]: seq('DONE', '2026-12-14', 'Needs Review', `${V2} Words placed around the photos (layout v3).`),
+    [rec('OLD')]: seq('OLD', '2026-12-14', 'Needs Review'),
+    [rec('POSTED')]: seq('POSTED', '2026-12-14', 'Posted', V2),
+    [rec('PAST')]: seq('PAST', '2026-12-01', 'Needs Review', V2),
+  };
+  const at = { async list() { return Object.entries(rows).map(([id, fields]) => ({ id, fields })); } };
+  assert.deepEqual(await oldLayouts(at as any, '2026-12-11'), [rec('B'), rec('A')]);
 });

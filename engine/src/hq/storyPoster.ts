@@ -78,7 +78,8 @@ export async function postDueStories(db: Db, cfg: Pick<Config, 'enginePublicUrl'
     try {
       // The finished image from the frame's current words and photo; the saved one if the photo cannot be read.
       const bytes = await d.photo(s(r.fields[FR.photo])).catch(() => null);
-      if (bytes) await saveStoryImage(db, id, await renderStoryImage(bytes, s(r.fields[FR.copy]), s(r.fields[FR.cta]), (await savedCheck(db, photoKey(s(r.fields[FR.photo]))).catch(() => null))?.crop));
+      const chk = bytes ? await savedCheck(db, photoKey(s(r.fields[FR.photo]))).catch(() => null) : null;
+      if (bytes) await saveStoryImage(db, id, await renderStoryImage(bytes, s(r.fields[FR.copy]), s(r.fields[FR.cta]), chk?.crop, { faces: chk?.faces, frame: Number(s(r.fields[FR.number])) || 1 }));
       else if (!(await db.query(`SELECT 1 FROM story_images WHERE frame_id=$1`, [id])).rowCount) throw new Error('No image: the photo could not be read from Frame.io.');
       const url = storyImageUrl(cfg, id, String(now));
       const media = await d.post(url);

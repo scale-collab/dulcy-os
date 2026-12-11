@@ -943,7 +943,7 @@ export function loadConfig(env = process.env): Config {
       ...(engineSpintaxOn(env) ? ['campaign.spintax'] : []),
       // Remove Bad Fits is live: pressing it is Alex's go-ahead (2026-12-09); it only stops emails, never deletes.
       'campaign.prune',
-      ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details', 'content.distribution', 'content.schedule', 'content.story'] : [])],
+      ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details', 'content.distribution', 'content.schedule', 'content.story', 'content.story_layout'] : [])],
     emailBisonKeys: Object.fromEntries(Object.entries(env)
       .filter(([k, v]) => k.startsWith('EMAILBISON_KEY_') && v)
       .map(([k, v]) => [k.slice('EMAILBISON_KEY_'.length).toLowerCase(), String(v)])),

@@ -18,13 +18,16 @@ import { createFrameio, type FrameItem } from '../providers/frameio.js';
 import { createOpenAIClient } from '../providers/openai.js';
 import { createSheetsClient } from '../providers/google.js';
 import { renderStoryImage, saveStoryImage, storyImageUrl, type CropBox } from './storyImage.js';
-import { ALEX_REFERENCE_PHOTO, checkImage, parsePhotoCheck, photoAllowed, photoCheckPrompt, savedCheck, saveCheck, type PhotoCheck } from './storyPhotoCheck.js';
+import { ALEX_REFERENCE_PHOTO, checkImage, hasFaces, parsePhotoCheck, photoAllowed, photoCheckPrompt, savedCheck, saveCheck, type PhotoCheck } from './storyPhotoCheck.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache } from './content.js';
 import { FRAME_PROJECT } from './contentJobs.js';
 import { CF_STORIES, FR, SQ, STORY_FRAMES, STORY_SEQ } from './contentStories.js';
 
 export const STORY_MODEL = 'gpt-5';
+/** In a sequence's notes once its images have the words placed around the photo, off faces (Alex 2026-12-11). */
+export const LAYOUT_NOTE = 'Words placed around the photos (layout v3).';
+export const LAYOUT_DONE = /layout v3/;
 /** The approved story photo library (its child folders hold the photos). */
 export const STORY_LIBRARY = '23164113-af93-4cb5-beb6-0f5d6413433d';
 /** Story Frames → Parent Content (not in FR). */
@@ -244,9 +247,9 @@ export const addDays = (ymd: string, n: number) => { const d = new Date(`${ymd}T
  * better one (the check's quality). At most `maxChecks` photos are looked at.
  */
 export async function pickChecked(count: number, ordered: Photo[], sigOf: (p: Photo) => Promise<Sig | null>, checkOf: (p: Photo) => Promise<PhotoCheck | null>,
-  allowed: (c: PhotoCheck | null) => boolean, avoid: Sig[] = [], maxChecks = 60): Promise<{ p: Photo; crop: CropBox | null }[]> {
+  allowed: (c: PhotoCheck | null) => boolean, avoid: Sig[] = [], maxChecks = 60): Promise<{ p: Photo; crop: CropBox | null; faces: CropBox[] }[]> {
   if (ordered.length < count) throw new PermanentError(`Only ${ordered.length} approved photos are in Frame.io "Clips We Can Use" (${count} needed). Add photos, then press Write again.`);
-  const chosen: { p: Photo; sig: Sig | null; crop: CropBox | null; q: number }[] = [];
+  const chosen: { p: Photo; sig: Sig | null; crop: CropBox | null; faces: CropBox[]; q: number }[] = [];
   let checks = 0;
   for (const p of ordered) {
     if (chosen.length >= count || checks >= maxChecks) break;
@@ -257,11 +260,12 @@ export async function pickChecked(count: number, ordered: Photo[], sigOf: (p: Ph
     if (!allowed(c)) continue;
     const q = c?.quality ?? 5;
     const twin = sig ? chosen.findIndex((x) => x.sig && lookAlike(x.sig, sig)) : -1;
-    if (twin >= 0) { if (q > chosen[twin].q) chosen[twin] = { p, sig, crop: c?.crop ?? null, q }; continue; }
-    chosen.push({ p, sig, crop: c?.crop ?? null, q });
+    const faces = c?.faces ?? [];
+    if (twin >= 0) { if (q > chosen[twin].q) chosen[twin] = { p, sig, crop: c?.crop ?? null, faces, q }; continue; }
+    chosen.push({ p, sig, crop: c?.crop ?? null, faces, q });
   }
   if (chosen.length < count) throw new PermanentError(`Sienna found only ${chosen.length} usable photos (${count} needed) in the ${checks} she looked at. Add photos to Frame.io "Clips We Can Use", then press Write again.`);
-  return chosen.map(({ p, crop }) => ({ p, crop }));
+  return chosen.map(({ p, crop, faces }) => ({ p, crop, faces }));
 }
 
 /** Frame i gets photo i, at 9:00 + 2i hours New York time, odd frames at :30 (n8n's times). Pure. */
@@ -283,6 +287,46 @@ function deps(ctx: Parameters<Stage>[0]) {
     ai: createOpenAIClient({ apiKey: cfg.openAiApiKey, model: STORY_MODEL, baseUrl: cfg.openAiBaseUrl }),
     docs: createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }),
   };
+}
+
+/**
+ * A photo's bytes from Frame.io (kept for the job) and Sienna's look at it (once per photo, saved): Alex in it,
+ * strangers, trading screenshot, the part to show, and where the faces are. A check made before faces were looked at
+ * is done again once (2026-12-11).
+ */
+export function photoTools(ctx: Parameters<Stage>[0], frame: ReturnType<typeof createFrameio>, ai: ReturnType<typeof createOpenAIClient>) {
+  const bytesOf = new Map<string, Uint8Array | null>();
+  const photoBytes = async (p: Pick<Photo, 'id'>): Promise<Uint8Array | null> => {
+    if (bytesOf.has(p.id)) return bytesOf.get(p.id)!;
+    let b: Uint8Array | null = null;
+    try {
+      const file = await frame.file(p.id);
+      if (file.downloadUrl) {
+        const res = await fetch(file.downloadUrl, { signal: AbortSignal.timeout(30_000) });
+        if (res.ok && Number(res.headers.get('content-length') ?? 0) <= 30_000_000) b = new Uint8Array(await res.arrayBuffer());
+      }
+    } catch { b = null; }
+    bytesOf.set(p.id, b);
+    return b;
+  };
+  let refImage: string | null | undefined;
+  const checkOf = async (p: Pick<Photo, 'id'>): Promise<PhotoCheck | null> => {
+    const saved = await savedCheck(ctx.db, p.id);
+    if (hasFaces(saved) || !ai.configured) return saved;
+    if (refImage === undefined) { const rb = await photoBytes({ id: ALEX_REFERENCE_PHOTO }); refImage = rb ? await checkImage(rb).catch(() => null) : null; }
+    const b = await photoBytes(p);
+    if (!b || !refImage) return saved;
+    try {
+      const c = parsePhotoCheck(await ctx.paid({
+        callKey: `photo-check${saved ? '3' : ''}-${p.id}`, provider: 'openai', units: 1,
+        run: async () => ai.responses({ model: STORY_MODEL, reasoning: { effort: 'low' }, input: [{ role: 'user', content: [{ type: 'input_text', text: photoCheckPrompt() }, { type: 'input_image', image_url: refImage }, { type: 'input_image', image_url: await checkImage(b) }] }], text: { format: { type: 'json_object' } } }, 180_000),
+        dryRunResult: () => ({}),
+      }));
+      if (c) await saveCheck(ctx.db, p.id, c, null);
+      return c ?? saved;
+    } catch { return saved; }
+  };
+  return { photoBytes, checkOf };
 }
 
 export const contentStoryStage: Stage = async (ctx) => {
@@ -391,49 +435,18 @@ export const contentStoryStage: Stage = async (ctx) => {
       // A frame that was replaced (Needs Changes) or belongs to this sequence's old draft does not hold its photo.
       if (s(r.fields[FR.status]) !== 'Needs Changes' && s(r.fields[FR.sequence]) !== seqId && when.length >= 10) nearKeys.add(`${k}|${when.slice(0, 10)}`);
     }
-    const bytesOf = new Map<string, Uint8Array | null>();
-    const photoBytes = async (p: Photo): Promise<Uint8Array | null> => {
-      if (bytesOf.has(p.id)) return bytesOf.get(p.id)!;
-      let b: Uint8Array | null = null;
-      try {
-        const file = await frame.file(p.id);
-        if (file.downloadUrl) {
-          const res = await fetch(file.downloadUrl, { signal: AbortSignal.timeout(30_000) });
-          if (res.ok && Number(res.headers.get('content-length') ?? 0) <= 30_000_000) b = new Uint8Array(await res.arrayBuffer());
-        }
-      } catch { b = null; }
-      bytesOf.set(p.id, b);
-      return b;
-    };
+    const { photoBytes, checkOf } = photoTools(ctx, frame, ai);
     const sigOf = async (p: Photo): Promise<Sig | null> => {
       const saved = (await ctx.db.query(`SELECT sig FROM story_photo_checks WHERE photo_id=$1`, [p.id])).rows[0]?.sig;
       if (saved?.bits) return saved as Sig;
       const b = await photoBytes(p);
       try { const sig = b ? await photoSig(b) : null; if (sig) await saveCheck(ctx.db, p.id, null, sig); return sig; } catch { return null; }
     };
-    // Sienna's look at a photo (once per photo, saved): Alex in it, strangers, trading screenshot, the part to show.
-    let refImage: string | null | undefined;
-    const checkOf = async (p: Photo): Promise<PhotoCheck | null> => {
-      const saved = await savedCheck(ctx.db, p.id);
-      if (saved || !ai.configured) return saved;
-      if (refImage === undefined) { const rb = await photoBytes({ id: ALEX_REFERENCE_PHOTO, name: 'reference', url: '', updated: '' }); refImage = rb ? await checkImage(rb).catch(() => null) : null; }
-      const b = await photoBytes(p);
-      if (!b || !refImage) return null;
-      try {
-        const c = parsePhotoCheck(await ctx.paid({
-          callKey: `photo-check-${p.id}`, provider: 'openai', units: 1,
-          run: async () => ai.responses({ model: STORY_MODEL, reasoning: { effort: 'low' }, input: [{ role: 'user', content: [{ type: 'input_text', text: photoCheckPrompt() }, { type: 'input_image', image_url: refImage }, { type: 'input_image', image_url: await checkImage(b) }] }], text: { format: { type: 'json_object' } } }, 180_000),
-          dryRunResult: () => ({}),
-        }));
-        if (c) await saveCheck(ctx.db, p.id, c, null);
-        return c;
-      } catch { return null; }
-    };
     const topic = `${title} ${plan.sequenceTitle} ${s(f[SQ.brief])}`;
     if (photos.length < plan.frames.length) throw new PermanentError(`Only ${photos.length} approved photos are in Frame.io "Clips We Can Use" (${plan.frames.length} needed). Add photos, then press Write again.`);
     // One sequence picks at a time (a lock), and claims its photos, so stories written together never share one.
     const lock = await ctx.db.connect();
-    let picked: { p: Photo; crop: CropBox | null }[] = [];
+    let picked: { p: Photo; crop: CropBox | null; faces: CropBox[] }[] = [];
     let windowDays = 28;
     try {
       await lock.query('SELECT pg_advisory_lock(771202)');
@@ -464,6 +477,7 @@ export const contentStoryStage: Stage = async (ctx) => {
     }
     const frames = assignFrames(plan.frames, picked.map((x) => x.p), date);
     const cropOf = new Map(picked.map((x) => [x.p.id, x.crop]));
+    const facesOf = new Map(picked.map((x) => [x.p.id, x.faces]));
     // A second attempt starts clean: frames a failed first attempt made are unlinked, never shown twice.
     if (ctx.job.attempts > 1) await at.update(STORY_SEQ, seqId, { [SQ.frameLinks]: [] });
     let rendered = 0;
@@ -476,13 +490,13 @@ export const contentStoryStage: Stage = async (ctx) => {
       try {
         const b = await photoBytes(x.photo);
         if (b && /^rec[A-Za-z0-9]{14}$/.test(String(frameId))) {
-          await saveStoryImage(ctx.db, String(frameId), await renderStoryImage(b, x.copy, x.cta, cropOf.get(x.photo.id)));
+          await saveStoryImage(ctx.db, String(frameId), await renderStoryImage(b, x.copy, x.cta, cropOf.get(x.photo.id), { faces: facesOf.get(x.photo.id), frame: x.number }));
           await at.update(STORY_FRAMES, String(frameId), { [FR.image]: storyImageUrl(ctx.cfg, String(frameId), String(Date.now())) });
           rendered++;
         }
       } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v2 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v2 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {
@@ -491,4 +505,36 @@ export const contentStoryStage: Stage = async (ctx) => {
     _resetContentCache();
     throw e;
   }
+};
+
+/**
+ * Place the words again on every frame of one sequence (Alex 2026-12-11: "it shouldn't be in the same spot for every
+ * picture"; never over faces). Same words and photos; only the finished images change. A photo checked before faces
+ * were looked at is looked at once more (one small paid call per photo). Frames already posted are left alone.
+ */
+export const storyLayoutStage: Stage = async (ctx) => {
+  const { at, frame, ai } = deps(ctx);
+  const seqId = String(ctx.job.record_id);
+  if (!/^rec[A-Za-z0-9]{14}$/.test(seqId)) throw new PermanentError(`not a story sequence id: ${seqId}`);
+  const seq = await at.get(STORY_SEQ, seqId, [SQ.frameLinks, SQ.notes]);
+  if (!seq) throw new PermanentError(`story sequence ${seqId} not found`);
+  if (ctx.dryRun) return { message: 'Story layout: dry run (CONTENT_ENGINE is off), nothing done' };
+  const ids = (Array.isArray(seq.fields[SQ.frameLinks]) ? seq.fields[SQ.frameLinks] as unknown[] : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x: unknown): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x)).slice(0, 12);
+  const rows = (await Promise.all(ids.map((id) => at.get(STORY_FRAMES, id, [FR.number, FR.copy, FR.cta, FR.photo, FR.status])))).filter((r): r is NonNullable<typeof r> => !!r);
+  const { photoBytes, checkOf } = photoTools(ctx, frame, ai);
+  let done = 0;
+  for (const r of rows) {
+    if (['Posted', 'Posting'].includes(s(r.fields[FR.status]))) continue;
+    const key = photoKey(s(r.fields[FR.photo]));
+    const b = key ? await photoBytes({ id: key }) : null;
+    if (!b) continue;
+    const c = await checkOf({ id: key });
+    await saveStoryImage(ctx.db, r.id, await renderStoryImage(b, s(r.fields[FR.copy]), s(r.fields[FR.cta]), c?.crop, { faces: c?.faces, frame: Number(s(r.fields[FR.number])) || 1 }));
+    await at.update(STORY_FRAMES, r.id, { [FR.image]: storyImageUrl(ctx.cfg, r.id, String(Date.now())) });
+    done++;
+  }
+  const notes = s(seq.fields[SQ.notes]);
+  if (!LAYOUT_DONE.test(notes)) await at.update(STORY_SEQ, seqId, { [SQ.notes]: notes.replace(/ ?Finished images:/, ` ${LAYOUT_NOTE} Finished images:`).replace(/^(?!.*layout v3)(.*)$/s, `$1 ${LAYOUT_NOTE}`).slice(0, 1000) });
+  _resetContentCache();
+  return { message: `${done} of ${rows.length} story images placed again`, frames: done };
 };

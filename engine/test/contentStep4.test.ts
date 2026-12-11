@@ -238,7 +238,7 @@ function fakes(photoCount: number, plan: unknown, plan2?: unknown, guide: unknow
   _setFrameioFetch((async (u: string) => {
     const s = String(u);
     if (s.startsWith('https://ims.test/ims/token/v3')) return ok({ access_token: 'at1', expires_in: 3600, refresh_token: 'rt-2' });
-    const file = s.match(/\/files\/([A-Za-z0-9]+)\?include=media_links\.original/);
+    const file = s.match(/\/files\/([A-Za-z0-9-]+)\?include=media_links\.original/);
     if (file && images?.[file[1]]) return ok({ data: { id: file[1], name: `${file[1]}.jpg`, type: 'file', media_links: { original: { download_url: `https://img.test/${file[1]}.jpg` } } } });
     if (s.includes(`/folders/${STORY_LIBRARY}/children`)) return ok({ data: [{ id: 'SUB1', name: 'Office', type: 'folder' }, { id: 'loose', name: 'x.jpg', type: 'file', media_type: 'image/jpeg' }], links: {} });
     if (s.includes('/folders/SUB1/children')) {
@@ -251,7 +251,7 @@ function fakes(photoCount: number, plan: unknown, plan2?: unknown, guide: unknow
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (u: any, init?: any) => {
     const s = String(u);
-    const img = s.match(/^https:\/\/img\.test\/([A-Za-z0-9]+)\.jpg$/);
+    const img = s.match(/^https:\/\/img\.test\/([A-Za-z0-9-]+)\.jpg$/);
     if (img && images?.[img[1]]) return new Response(new Uint8Array(images[img[1]]), { status: 200, headers: { 'content-type': 'image/jpeg' } });
     if (s.startsWith('https://openai.test')) { const b = JSON.parse(String(init.body)); if (/one-page guide for viewers/.test(b.input)) { guides.push(b); return ok({ output_text: JSON.stringify(guide) }); } ai.push(b); return ok({ output_text: JSON.stringify(ai.length > 1 && plan2 ? plan2 : plan) }); }
     return realFetch(u, init);
@@ -412,6 +412,39 @@ test('content.story: each frame gets its finished 1080x1920 image at a signed li
     assert.deepEqual([good.handled, good.status, good.body?.length], [true, 200, rows.find((r) => r.frame_id === ids[0]).jpeg.length]);
     assert.equal((await serve(`/story-image/${ids[0]}.jpg?s=${'x'.repeat(32)}`)).status, 404);
     assert.equal((await serve('/other')).handled, false);
+  } finally { net.restore(); }
+});
+
+test('content.story_layout (Alex 2026-12-11): every frame\'s image is made again with the words off faces; old checks get faces', { skip }, async () => {
+  const { storyLayoutStage, LAYOUT_DONE } = await import('../src/hq/contentStoryJob.js');
+  const images: Record<string, Buffer> = {};
+  const shots = ['#c03020', '#20a040', '#e0c020', '#8020a0', '#2050a0', '#202020', '#f0a0c0'];
+  images['fa8e70be-c6cf-4d25-a42a-978de36df63a'] = await sharp({ create: { width: 300, height: 400, channels: 3, background: '#808080' } }).jpeg().toBuffer(); // Alex's reference photo
+  for (const [k, c] of shots.entries()) images[k === 6 ? 'loose' : `PH${k}`] = await sharp(Buffer.from(`<svg width="300" height="400" xmlns="http://www.w3.org/2000/svg"><rect width="300" height="400" fill="${c}"/><rect x="${k * 40}" y="0" width="40" height="400" fill="#fff"/><rect x="0" y="${k * 55}" width="300" height="50" fill="#000"/></svg>`)).jpeg().toBuffer();
+  created = [];
+  tables[STORY_SEQ] = { [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true } };
+  tables[CONTENT][VID] = { [CF.title]: 'My video', [CF.transcript]: 'the words' };
+  tables[STORY_FRAMES] = {};
+  await db.query('DELETE FROM story_images');
+  const net = fakes(6, plan, undefined, {}, images);
+  try {
+    await contentStoryStage(await ctxFor());
+    const ids = Object.keys(tables[STORY_FRAMES]);
+    tables[STORY_SEQ][SEQ][SQ.frameLinks] = ids;
+    tables[STORY_SEQ][SEQ][SQ.notes] = 'Written v2 (Mix day). Topic: "x". Photos: checked. Finished images: 4 of 4.';
+    // A check made before faces were looked at.
+    await db.query(`UPDATE story_photo_checks SET result = result - 'faces'`);
+    const before = String(tables[STORY_FRAMES][ids[0]][FR.image]);
+    const aiBefore = net.ai.length;
+    await db.query(`DELETE FROM jobs WHERE kind='content.story_layout'`);
+    const job = (await db.query(`INSERT INTO jobs (kind, record_id, input, dry_run, status, attempts, max_attempts) VALUES ('content.story_layout',$1,'{}',false,'running',1,1) RETURNING *`, [SEQ])).rows[0] as Job;
+    const out = await storyLayoutStage(new JobContext(db, cfg(), job));
+    assert.match(String(out.message), /4 of 4 story images placed again/);
+    assert.notEqual(String(tables[STORY_FRAMES][ids[0]][FR.image]), before, 'a new image link');
+    assert.ok(net.ai.length > aiBefore, 'the old checks were looked at again');
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM story_photo_checks WHERE result ? 'faces'`)).rows[0].n >= 4, true);
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), LAYOUT_DONE);
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /layout v3\)\. Finished images: 4 of 4/);
   } finally { net.restore(); }
 });
 
