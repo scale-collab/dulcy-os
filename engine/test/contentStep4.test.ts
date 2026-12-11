@@ -279,7 +279,7 @@ test('content.story: plans with OpenAI, picks photos from every page, writes 4 D
     const out = await contentStoryStage(await ctxFor());
     assert.equal((out as any).frames, 4);
     assert.equal(net.ai.length, 1);
-    assert.equal(net.ai[0].model, 'gpt-5');
+    assert.equal(net.ai[0].model, 'gpt-5.6');
     assert.deepEqual(net.ai[0].text, { format: { type: 'json_object' } });
     assert.equal(created.length, 4);
     assert.deepEqual(created.map((f) => f[FR.status]), Array(4).fill('Draft'));

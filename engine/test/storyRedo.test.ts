@@ -25,6 +25,8 @@ test('story catch-up: old-writer drafts are written again, oldest date first, 3 
       [rec('LT')]: seq('LIVE TEST - Story sequence', '2026-12-20', 'Needs Review'),
       [rec('GEN')]: seq('GEN', '2026-12-14', 'Generating'),
       [rec('OTHER')]: seq('OTHER', '2026-12-14', 'Needs Review', OLD, { [SQ.channel]: 'Dulcy' }),
+      [rec('GONE')]: seq('GONE', '2026-12-18', 'Failed', OLD, { [SQ.error]: 'OpenAI refused the request: HTTP 404 { "error": { "message": "The model `gpt-5` has been deprecated", "code": "model_not_found" } }' }),
+      [rec('FAIL')]: seq('FAIL', '2026-12-18', 'Failed', OLD, { [SQ.error]: 'Too few photos.' }),
     },
     [STORY_FRAMES]: {},
   };
@@ -39,17 +41,17 @@ test('story catch-up: old-writer drafts are written again, oldest date first, 3 
   const engine = { start: async (kind: any, id: string, input?: Record<string, unknown>) => { started.push([kind, id, input]); return 'queued' as const; }, active: async () => null };
   const deps = { at, db, cfg: { contentHooks: {}, contentWebhookBase: '', n8nApiKey: '', n8nBaseUrl: '' } as any, by: 'Sienna (catch-up)', engine, now: Date.parse('2026-12-11T12:00:00Z') };
 
-  assert.deepEqual(await oldStories(at, '2026-12-11'), [rec('B'), rec('A'), rec('C'), rec('D')]);
+  assert.deepEqual(await oldStories(at, '2026-12-11'), [rec('B'), rec('A'), rec('C'), rec('D'), rec('GONE')], 'a model-retired failure is tried again; other failures are left for Alex');
   assert.equal(await redoOldStories(deps), 3);
   assert.deepEqual(started.map(([k, id, inp]) => [k, id, inp]), [rec('B'), rec('A'), rec('C')].map((id) => ['content.story', id, { video: rec('VID') }]));
   assert.deepEqual([tables[STORY_SEQ][rec('B')][SQ.status], tables[STORY_SEQ][rec('B')][SQ.frameLinks]], ['Generating', []], 'old frames unlinked');
   // Next pass: the 3 being written are not picked again; the 4th is.
-  assert.equal(await redoOldStories(deps), 1);
-  assert.equal(started.at(-1)![1], rec('D'));
+  assert.equal(await redoOldStories(deps), 2);
+  assert.deepEqual(started.slice(3).map((x) => x[1]), [rec('D'), rec('GONE')]);
   // The new writer finishes: its notes mark them done, so nothing is left.
-  for (const id of ['A', 'B', 'C', 'D']) Object.assign(tables[STORY_SEQ][rec(id)], { [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v8 (Credibility day; numbers checked against the video).' });
+  for (const id of ['A', 'B', 'C', 'D', 'GONE']) Object.assign(tables[STORY_SEQ][rec(id)], { [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v8 (Credibility day; numbers checked against the video).' });
   assert.equal(await redoOldStories(deps), 0);
-  assert.equal(started.length, 4);
+  assert.equal(started.length, 5);
 });
 
 test('story catch-up: v2 sequences not posted yet get their words placed again once (layout v3, Alex 2026-12-11)', async () => {

@@ -727,3 +727,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: Story style batch 2 (16 more screenshots): mixed frame lengths (one liners), client wins in 3 lines, ✅/❌ lists; drafts rewritten as v6. Why: Alex sent the second batch of his coaches' stories.
 - 2026-12-11: Story style batch 3: funnel in numbers and building update frames (real facts only); drafts rewritten as v7. Why: Alex sent the third batch of his coaches' stories.
 - 2026-12-11: Coach stories are a model for FORM only (word placement, rhythm, delivery), never content. Prompt examples swapped for Dulcy ones; drafts rewritten as v8. Why: Alex: the coaches sell coaching, not what he does.
+- 2026-12-11: Story writer and thumbnail model moved from gpt-5 (retired by OpenAI, 404) to gpt-5.6. Stories that failed only for that reason are rewritten automatically. Why: the v8 rewrite failed on Dec 14 to 16.
