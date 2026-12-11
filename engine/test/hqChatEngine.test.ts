@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createPool, migrate, type Db } from '../src/db/pool.js';
 import { loadConfig, type Config } from '../src/config.js';
 import {
-  SQL_BLOCKED, sqlRefusal, redactText, scrubDeep, engineJob, engineErrors, engineQueue, engineLogs, engineDeploy, engineSql, n8nExecutions, n8nWorkflows, chatSearch, _setChatN8nFetch,
+  SQL_BLOCKED, sqlRefusal, redactText, scrubDeep, engineJob, engineErrors, engineQueue, engineLogs, engineDeploy, engineSql, n8nExecutions, n8nWorkflows, n8nId, chatSearch, _setChatN8nFetch,
 } from '../src/hq/chatEngine.js';
 import { closeLookup, _setChatCloseFetch } from '../src/hq/chatClose.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
@@ -130,6 +130,8 @@ test('n8n_executions / n8n_workflows: GET only, errors and failing node, secrets
   assert.equal((one.data as any).error.node, 'Airtable');
   assert.ok(!/abc123/.test((one.data as any).error.message));
   const wf = await n8nWorkflows(c, { search: 'reply' });
+  assert.equal(n8nId('cZtV7nPH2rZhwpDWgR_ak'), 'cZtV7nPH2rZhwpDWgR_ak');
+  assert.equal(n8nId('4Pqs-o083SAtUf-LWgMI8/../x'), '4Pqs-o083SAtUf-LWgMI8x', 'keeps - and _, drops path characters');
   assert.deepEqual((wf.data as any[]).map((w) => w.name), ['Reply Sync']);
   assert.ok(calls.every((x) => x.startsWith('GET ')), calls.join());
   await assert.rejects(n8nExecutions({ n8nApiKey: '', n8nBaseUrl: 'x' }, {}), /not connected/);
