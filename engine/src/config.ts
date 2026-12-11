@@ -279,6 +279,14 @@ export interface Config {
   n8nApiKey: string;
   n8nBaseUrl: string;
   /**
+   * Make (make.com) API, read only for HQ chat (Alex 2026-12-11: agents must investigate across every system).
+   * MAKE_API_TOKEN (Make → Profile → API access; scopes scenarios:read), MAKE_BASE_URL (zone, default
+   * https://us1.make.com/api/v2), MAKE_TEAM_ID (default 629049). No token = the Make tools say "not connected".
+   */
+  makeApiToken: string;
+  makeBaseUrl: string;
+  makeTeamId: string;
+  /**
    * Content Center in the engine (Alex 2026-12-07: "move this in the engine now same for the whole content center").
    * CONTENT_ENGINE=on: HQ's Sync Frame.io / Edit full video / Create short clips / Check clip status run as engine jobs
    * (hq/contentJobs.ts) instead of the n8n workflows. Off (default) = the n8n path, unchanged.
@@ -555,10 +563,12 @@ export interface Config {
    */
   moneyRequiresGoogle: boolean;
   hqWebDir: string;
+  /**
+   * Tool rounds per chat answer, for everyone and every surface (HQ_CHAT_MAX_ROUNDS, default 40; Alex 2026-12-11:
+   * "all agents need to be able to be smart"). Only a runaway guard: voice keeps its quick 4 (chat.ts VOICE_MAX_ROUNDS).
+   */
   hqChatMaxRounds: number;
-  /** Look-up rounds for the owner's own typed chats (Alex 2026-12-10: agents should be nearly as smart as Claude). */
-  hqChatOwnerMaxRounds: number;
-  /** Model for the owner's own typed chats (the strong model; others, voice and phone stay on lightModel). */
+  /** Model for the owner's own chats, typed and phone calls (the strong model; voice and team members stay on lightModel). */
   hqChatOwnerModel: string;
   /** Airtable → Postgres copy (migration step 1, Alex 2026-12-10): on unless AIRTABLE_MIRROR=off. Read-only on Airtable. */
   airtableMirrorOn: boolean;
@@ -860,6 +870,9 @@ export function loadConfig(env = process.env): Config {
     todayRefreshMin: num('TODAY_REFRESH_MIN', 3, env),
     n8nApiKey: env.N8N_API_KEY || '',
     n8nBaseUrl: env.N8N_BASE_URL || 'http://localhost:5678',
+    makeApiToken: (env.MAKE_API_TOKEN ?? '').trim(),
+    makeBaseUrl: ((env.MAKE_BASE_URL ?? '').trim() || 'https://us1.make.com/api/v2').replace(/\/+$/, ''),
+    makeTeamId: (env.MAKE_TEAM_ID ?? '').trim().replace(/\D/g, '') || '629049',
     contentEngine: (env.CONTENT_ENGINE || 'off').trim().toLowerCase() === 'on',
     contentAutopilot: (env.CONTENT_AUTOPILOT || 'on').trim().toLowerCase() !== 'off',
     igUserId: (env.IG_USER_ID || '').trim() || undefined,
@@ -1004,8 +1017,7 @@ export function loadConfig(env = process.env): Config {
     reviewNoticeByEngine: (env.REVIEW_NOTICE_BY_ENGINE || 'off').trim().toLowerCase() === 'on',
     reviewNoticeEveryMin: Math.max(0, Math.min(30, num('REVIEW_NOTICE_EVERY_MIN', 2, env))),
     clientNotifySmsMin: Math.max(0, Math.min(60, num('CLIENT_NOTIFY_SMS_MIN', 3, env))),
-    hqChatMaxRounds: num('HQ_CHAT_MAX_ROUNDS', 4, env),
-    hqChatOwnerMaxRounds: num('HQ_CHAT_OWNER_MAX_ROUNDS', 12, env),
+    hqChatMaxRounds: Math.max(1, Math.trunc(num('HQ_CHAT_MAX_ROUNDS', 40, env))),
     hqChatOwnerModel: (env.HQ_CHAT_OWNER_MODEL ?? '').trim() || env.CLAUDE_MODEL || 'claude-opus-5-5',
     airtableMirrorOn: (env.AIRTABLE_MIRROR || 'on').toLowerCase() !== 'off',
     answerCheckOn: (env.ANSWER_CHECK || 'on').toLowerCase() !== 'off',
