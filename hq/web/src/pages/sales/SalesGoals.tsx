@@ -73,7 +73,7 @@ function WonSyncRow({ w }: { w: WonSync }) {
 
 const TONE: Record<GoalLine['status'], 'good' | 'info' | 'warn' | 'plain'> ={ hit: 'good', on_pace: 'info', behind: 'warn', no_goal: 'plain' };
 const WORD: Record<GoalLine['status'], string> = { hit: 'Goal hit', on_pace: 'On pace', behind: 'Behind', no_goal: 'No goal' };
-const fmt = (l: GoalLine, x: number | null) => (x === null ? '–' : l.money ? usd(x) : String(Math.round(x * 10) / 10));
+const fmt = (l: GoalLine, x: number | null) => (x === null ? 'n/a' : l.money ? usd(x) : String(Math.round(x * 10) / 10));
 
 /** This month's goals vs actuals: a bar per goal with a tick where the month should be by today. */
 export function GoalsCard({ g }: { g: SalesGoals }) {

@@ -118,11 +118,11 @@ function AccountTable({ rows, label }: { rows: SendingBoxR2['accounts']; label: 
               <tr key={a.id} className="align-top">
                 <td className="px-5 py-1.5 font-medium text-fg">{a.email}{a.note && <div className={cx('text-xs font-normal', /OFF|nothing/.test(a.note) ? 'text-bad' : 'text-muted')}>{a.note}</div>}</td>
                 <td className={cx('px-3 py-1.5', TONE[a.bucket])}>{now(a)}</td>
-                <td className="px-3 py-1.5 text-fg-2">{a.campaigns.join(', ') || '–'}</td>
-                <td className="tabular px-3 py-1.5 text-right">{a.dailyLimit ?? '–'}</td><td className="tabular px-3 py-1.5 text-right">{a.warmupLimit ?? '–'}</td>
-                <td className="tabular px-3 py-1.5 text-right">{a.warmup ?? '–'}</td>
+                <td className="px-3 py-1.5 text-fg-2">{a.campaigns.join(', ') || 'n/a'}</td>
+                <td className="tabular px-3 py-1.5 text-right">{a.dailyLimit ?? 'n/a'}</td><td className="tabular px-3 py-1.5 text-right">{a.warmupLimit ?? 'n/a'}</td>
+                <td className="tabular px-3 py-1.5 text-right">{a.warmup ?? 'n/a'}</td>
                 <td className={cx('tabular px-3 py-1.5 text-right', a.score === null ? 'text-muted' : '')} title={a.placement.why}>{a.placement.text}{a.placement.tested && <span className={cx('ml-1 text-xs', a.placement.stale ? 'text-warn' : 'text-muted')}>{a.placement.tested}</span>}</td>
-                <td className="tabular px-3 py-1.5 text-right">{a.contacted ? num(a.contacted) : '–'}</td><td className="tabular px-5 py-1.5 text-right">{a.bounce !== null ? `${a.bounce}%` : '–'}</td>
+                <td className="tabular px-3 py-1.5 text-right">{a.contacted ? num(a.contacted) : 'n/a'}</td><td className="tabular px-5 py-1.5 text-right">{a.bounce !== null ? `${a.bounce}%` : 'n/a'}</td>
               </tr>
             ))}
           </tbody>

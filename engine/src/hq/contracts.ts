@@ -274,7 +274,7 @@ export function contractFields(x: DraftInput, ctx: { deal: Pick<Deal, 'closeLead
   const intake = ctx.deal.agreements.find((a) => a.table === 'intake')?.id;
   const special = specialTermsText(x);
   const fields: Record<string, unknown> = {
-    [F.title]: `${x.company} – Dulcy Media agreement`, [F.type]: t.airtable, [F.signer]: x.signerName, [F.signerEmail]: x.signerEmail, [F.company]: x.company,
+    [F.title]: `${x.company}: Dulcy Media agreement`, [F.type]: t.airtable, [F.signer]: x.signerName, [F.signerEmail]: x.signerEmail, [F.company]: x.company,
     [F.start]: x.startDate, [F.billing]: 'Monthly', [F.currency]: 'USD', [F.test]: false,
     [F.linkedin]: x.channels.linkedin, [F.aiCaller]: x.channels.aiCaller, [F.directMail]: x.channels.directMail,
     [F.notes]: [

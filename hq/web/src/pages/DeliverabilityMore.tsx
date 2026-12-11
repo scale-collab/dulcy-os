@@ -162,7 +162,7 @@ export function VerificationTab({ client, refresh }: { client: string; refresh: 
   }, [client, days, refresh]);
   if (error && !d) return <ErrorBox error={error} />;
   if (!d) return <PageSkeleton kind="list" />;
-  const pctOf = (x: number | null) => (x === null ? '–' : `${Math.round(x * 100)}%`);
+  const pctOf = (x: number | null) => (x === null ? 'n/a' : `${Math.round(x * 100)}%`);
   return (
     <div className="space-y-4">
       <Select label="Bounces from" value={String(days)} onChange={(v) => setDays(Number(v))} options={d.periods.map((p) => ({ value: String(p), label: `Bounces: ${PERIOD_LABEL[p]?.toLowerCase() ?? `${p} days`}` }))} />
@@ -183,7 +183,7 @@ export function VerificationTab({ client, refresh }: { client: string; refresh: 
             <thead className="border-b border-line bg-sunken text-xs text-muted"><tr><th className="px-4 py-2 font-medium">Verified by</th><th className="px-3 py-2 text-right font-medium">Emails</th><th className="px-3 py-2 text-right font-medium">Contacted</th><th className="px-3 py-2 text-right font-medium">Bounces</th><th className="px-3 py-2 text-right font-medium">Rate</th><th className="px-4 py-2 text-right font-medium">Not found</th></tr></thead>
             <tbody className="divide-y divide-line">
               {d.totals.map((t) => (
-                <tr key={t.verifier}><td className="px-4 py-2 font-medium text-fg">{t.verifier}</td><td className="tabular px-3 py-2 text-right">{t.leads ? t.leads.toLocaleString('en-US') : '–'}</td><td className="tabular px-3 py-2 text-right">{t.contacted ? t.contacted.toLocaleString('en-US') : '–'}</td><td className="tabular px-3 py-2 text-right">{t.bounces}</td><td className="tabular px-3 py-2 text-right">{t.rate === null ? '–' : `${t.rate}%`}</td><td className={cx('tabular px-4 py-2 text-right font-semibold', (t.notFoundShare ?? 0) >= 0.5 && t.bounces >= 10 ? 'text-bad' : 'text-fg-2')}>{pctOf(t.notFoundShare)}</td></tr>
+                <tr key={t.verifier}><td className="px-4 py-2 font-medium text-fg">{t.verifier}</td><td className="tabular px-3 py-2 text-right">{t.leads ? t.leads.toLocaleString('en-US') : 'n/a'}</td><td className="tabular px-3 py-2 text-right">{t.contacted ? t.contacted.toLocaleString('en-US') : 'n/a'}</td><td className="tabular px-3 py-2 text-right">{t.bounces}</td><td className="tabular px-3 py-2 text-right">{t.rate === null ? 'n/a' : `${t.rate}%`}</td><td className={cx('tabular px-4 py-2 text-right font-semibold', (t.notFoundShare ?? 0) >= 0.5 && t.bounces >= 10 ? 'text-bad' : 'text-fg-2')}>{pctOf(t.notFoundShare)}</td></tr>
               ))}
             </tbody>
           </table>

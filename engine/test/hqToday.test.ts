@@ -45,7 +45,7 @@ test('campaign groups: live campaigns of active clients only, four groups in a f
 test('weekly scorecard: Monday to today vs the same days last week, dates with slashes', () => {
   const now = Date.parse('2026-11-27T20:00:00Z'); // Friday, New York
   const w = weekSpans(now);
-  assert.deepEqual([w.thisWeek.label, w.lastWeek.label], ['11/23–11/27', '11/16–11/20']);
+  assert.deepEqual([w.thisWeek.label, w.lastWeek.label], ['11/23 to 11/27', '11/16 to 11/20']);
   const s = scorecard([
     { status: 'Interested', repliedAt: '2026-11-24T15:00:00Z', bookedAt: '' },
     { status: 'Meeting Request', repliedAt: '2026-11-25T15:00:00Z', bookedAt: '2026-11-26T15:00:00Z' },

@@ -41,8 +41,8 @@ const readRange = (k: string): CustomRange => { const [from = '', to = ''] = rea
 const saveRange = (k: string, r: CustomRange) => save(k, `${r.from}|${r.to}`);
 const rangeOk = (r: CustomRange) => isDay(r.from) && isDay(r.to) && r.from <= r.to;
 const rangeQuery = (r: CustomRange) => `from=${r.from}&to=${r.to}`;
-export const num = (x: number | null | undefined) => (x === null || x === undefined ? '–' : x.toLocaleString('en-US'));
-export const pct1 = (x: number | null | undefined) => (x === null || x === undefined ? '–' : `${Math.round(x * 1000) / 10}%`);
+export const num = (x: number | null | undefined) => (x === null || x === undefined ? 'n/a' : x.toLocaleString('en-US'));
+export const pct1 = (x: number | null | undefined) => (x === null || x === undefined ? 'n/a' : `${Math.round(x * 1000) / 10}%`);
 /** A money amount with its deal: "$1,500/mo + $250/call". */
 export function dealLine(c: Client): string {
   const m = c.money; if (!m) return '';
@@ -254,7 +254,7 @@ function InboxLine({ x }: { x: ClientInbox & { key: string } }) {
 
 /** Meetings ÷ interested over the same 30 days; over 100% when meetings came from older interested leads (shown as it is, with the note). */
 export function bookRateText(k: Client['card'] | undefined): string {
-  if (!k || k.bookRate === null) return '–';
+  if (!k || k.bookRate === null) return 'n/a';
   return pct1(k.bookRate);
 }
 
@@ -330,9 +330,9 @@ function AgencyBlock() {
             <Tile label={`New clients · ${n.cur.label}`} v={String(n.cur.newClients)} sub={vs(n.cur.newClients, n.prev.newClients)} title={n.cur.newNames.join(', ')} />
             <Tile label={`Clients lost · ${n.cur.label}`} v={String(n.cur.lost)} sub={vs(n.cur.lost, n.prev.lost)} title={n.cur.lostNames.join(', ')} tone={n.cur.lost ? 'bad' : undefined} />
             <Tile label="Net new clients" v={`${n.cur.net > 0 ? '+' : ''}${n.cur.net}`} sub={vs(n.cur.net, n.prev.net)} tone={n.cur.net < 0 ? 'bad' : undefined} />
-            <Tile label="Monthly churn rate" v={n.cur.churnRate === null ? '–' : `${n.cur.churnRate}%`} sub={vs(n.cur.churnRate, n.prev.churnRate, (x) => `${x}%`)} />
+            <Tile label="Monthly churn rate" v={n.cur.churnRate === null ? 'n/a' : `${n.cur.churnRate}%`} sub={vs(n.cur.churnRate, n.prev.churnRate, (x) => `${x}%`)} />
             <Tile label="Average client LTV" v={usd(n.avgLtv)} sub={`all ${n.counted} paying clients`} />
-            <Tile label="Average retention" v={n.avgRetentionMonths === null ? '–' : `${n.avgRetentionMonths} mo`} sub="start to end (or today)" />
+            <Tile label="Average retention" v={n.avgRetentionMonths === null ? 'n/a' : `${n.avgRetentionMonths} mo`} sub="start to end (or today)" />
           </div>
           {n.noEndDate.length > 0 && <p className="mt-2 text-xs text-muted">No end date on record for {n.noEndDate.length} past client{n.noEndDate.length === 1 ? '' : 's'}: left out of lost and churn.</p>}
         </>

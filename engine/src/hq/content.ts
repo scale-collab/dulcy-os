@@ -300,7 +300,9 @@ export function normalizedStage(savedStage: string): CcStage {
  * upload. Known from the fields: a short-clips source is set and there is no finished video. Pure.
  */
 export const clipsOnlyVideo = (v: Pick<Video, 'finalAssetId' | 'shortSourceAssetId'>) => !v.finalAssetId && !!v.shortSourceAssetId;
-export const contentComplete = (v: Video) => (postedWithProof(v) || clipsOnlyVideo(v)) && (v.distributionStatus === 'Published' || /complete/i.test(v.distributionStatus));
+// Alex 2026-12-11: a video scheduled on YouTube with every post scheduled is complete too ("it shouldn't have to wait
+// until the day it actually goes live... I could just look at the calendar for that").
+export const contentComplete = (v: Video) => (postedWithProof(v) || (!!v.youtubeUrl && v.publishingStatus === 'Scheduled') || clipsOnlyVideo(v)) && (v.distributionStatus === 'Published' || /complete/i.test(v.distributionStatus));
 /** The Content Center's displayedContentStage (source.tsx): the stage label it shows on each item. Pure. */
 export function ccStageOf(v: Video): CcStage {
   if (contentComplete(v)) return 'Published';

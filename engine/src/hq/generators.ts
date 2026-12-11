@@ -131,6 +131,8 @@ export const LIST_ONLY_STEPS: { label: string; states: string[] }[] = [
 /** The step for a plan state: {step (1-based), total, label}; undefined for a state with no step (stuck…). Pure. */
 export function planStep(state: string, listOnly = false): { step: number; total: number; label: string } | undefined {
   const steps = listOnly ? LIST_ONLY_STEPS : PLAN_STEPS;
+  // An imported list (past replies, 2026-12-11) takes the place of the filters / TAM / first-100 steps.
+  if (state === 'import' && !listOnly) { const i = steps.findIndex((s) => s.states.includes('sample')); return { step: i + 1, total: steps.length, label: 'Importing past leads' }; }
   const i = steps.findIndex((s) => s.states.includes(state));
   return i < 0 ? undefined : { step: i + 1, total: steps.length, label: steps[i].label };
 }
@@ -172,6 +174,7 @@ function planTaskStatus(p: PlanState): PlanTaskView {
     case 'filters': return go('Generating the list filters');
     case 'tam': return go('Check TAM: counting the companies the filters match (free)');
     case 'sample': return go('Running the first-100 company sample');
+    case 'import': return go('Importing the past replies from EmailBison (no company search)');
     case 'approval1': return ask('Plan + sample waiting for your OK (approval 1)');
     case 'expand': return go('Plan approved: expanding the companies');
     case 'requirements': return go('Checking the requirements per company before contacts');
@@ -316,7 +319,7 @@ export function campaignAlerts(c: CampaignStatsRow, clientName = '', agencyPerIn
   if (c.bounced !== null && c.contacted >= L.bounceMinContacted && !c.skipBounce) {
     const rate = pct1(c.bounced, c.contacted);
     if (rate > L.bounceWatch && rate <= L.bounceSick) out.push({
-      code: 'bounce', key: `alert:bounce:${c.id}`, title: `Bounce 2.5–4%: ${who}${c.name}`,
+      code: 'bounce', key: `alert:bounce:${c.id}`, title: `Bounce 2.5 to 4%: ${who}${c.name}`,
       note: `Bounce ${rate}% (${n0(c.bounced)} of ${n0(c.contacted)} contacted): keeping an eye on it.`,
       details: [
         `Problem: bounce ${rate}% is over the 2.5% watch line (RULES non-negotiable 4).`, `Data: ${n0(c.bounced)} bounced of ${n0(c.contacted)} contacted. ${sentLine}`,

@@ -113,14 +113,14 @@ export function employeesText(v: unknown): string {
   const [lo, hi] = nums(v);
   if (lo === undefined) return String(v);
   if (hi === undefined || hi >= 10_001) return `${num(lo)}+ employees`;
-  return `${num(lo)}–${num(hi)} employees`;
+  return `${num(lo)} to ${num(hi)} employees`;
 }
 /** "1000000,50000000" → "$1M–$50M"; over $1B at the top = open. Pure. */
 export function revenueText(v: unknown): string {
   const [lo, hi] = nums(v);
   if (lo === undefined) return String(v);
   if (hi === undefined || hi > 1e9) return `${money(lo)}+`;
-  return `${money(lo)}–${money(hi)}`;
+  return `${money(lo)} to ${money(hi)}`;
 }
 const yes = (v: unknown) => [true, 1, 'true', '1', 'yes'].includes(v as never);
 const listOf = (v: unknown): string[] => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : [v]).map((x) => (x !== null && typeof x === 'object' ? JSON.stringify(x) : String(x ?? '')).trim()).filter(Boolean);

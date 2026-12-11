@@ -4,6 +4,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import type { z } from 'zod';
 import { PermanentError, RetryableError } from '../errors.js';
+import { noDashes, noDashesDeep, noDashChars } from '../noDashes.js';
 
 /** Tokens one call used (the API's own usage block). Recorded for Echo's drafts (hq/replyCost.ts, Alex 2026-11-29). */
 export interface ClaudeUsage { input: number; output: number; cacheRead: number; cacheWrite: number }
@@ -31,6 +32,11 @@ export function fallbackParams(model: string): { betas?: string[]; fallbacks?: '
   return /^claude-haiku/.test(model) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
 }
 
+/** A chat answer's text blocks without dashes (Alex 2026-12-11); tool calls and everything else unchanged. */
+function cleanText(r: Anthropic.Beta.BetaMessage): Anthropic.Beta.BetaMessage {
+  for (const b of r.content ?? []) if (b.type === 'text') (b as Anthropic.Beta.BetaTextBlock).text = noDashes(b.text, { light: true });
+  return r;
+}
 export function createClaude(o: ClaudeOptions) {
   if (!o.apiKey) throw new PermanentError('no ANTHROPIC_API_KEY on the server');
   const client = new Anthropic({ apiKey: o.apiKey, ...(o.baseURL ? { baseURL: o.baseURL } : {}) });
@@ -75,7 +81,9 @@ export function createClaude(o: ClaudeOptions) {
       // Not retried (2026-12-05): the same request with the same room runs out again, and each try is paid (job 16455 ran 3 times).
       if (res.stop_reason === 'max_tokens') throw new PermanentError(`Claude ran out of output room (${maxTokens} tokens)`);
       if (!res.parsed_output) throw new RetryableError('Claude answer did not match the expected shape');
-      return res.parsed_output as z.infer<S>;
+      // No dashes in anything an agent writes (Alex 2026-12-11). Light: long and short dashes only, so names that use
+      // " - " on purpose (campaign names "X - Direct Emails") stay as they are.
+      return noDashesDeep(res.parsed_output, { light: true }) as z.infer<S>;
     },
     /**
      * Web research (Sienna's demand check): Claude searches the web and returns plain-text notes
@@ -121,12 +129,12 @@ export function createClaude(o: ClaudeOptions) {
         output_config: { effort: 'low' }, system, messages, ...(tools.length ? { tools } : {}),
       };
       try {
-        if (!onText) { const r = await client.beta.messages.create(params as any) as Anthropic.Beta.BetaMessage; await record(r); return r; }
+        if (!onText) { const r = await client.beta.messages.create(params as any) as Anthropic.Beta.BetaMessage; await record(r); return cleanText(r); }
         // Voice (2026-11-28): the same request, streamed, so the answer can be spoken while it is written.
         // Same price as the call above; the text arrives piece by piece and the whole message at the end.
         const stream = client.beta.messages.stream(params as any);
-        stream.on('text', (delta) => { try { onText(delta); } catch { /* a listener problem never breaks the answer */ } });
-        const r = await stream.finalMessage() as Anthropic.Beta.BetaMessage; await record(r); return r;
+        stream.on('text', (delta) => { try { onText(noDashChars(delta)); } catch { /* a listener problem never breaks the answer */ } });
+        const r = await stream.finalMessage() as Anthropic.Beta.BetaMessage; await record(r); return cleanText(r);
       } catch (e) {
         if (e instanceof Anthropic.RateLimitError || e instanceof Anthropic.InternalServerError || e instanceof Anthropic.APIConnectionError) throw new RetryableError(`Claude: ${(e as Error).message}`);
         if (e instanceof Anthropic.APIError) throw new PermanentError(`Claude refused the request: ${e.status} ${e.message}`.slice(0, 300));

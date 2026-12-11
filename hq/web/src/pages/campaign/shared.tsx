@@ -11,7 +11,7 @@ import { Button, cx, Icon, IconButton, Pill, showToast } from '../../ui';
 export const slash = (iso: string) => { if (!iso) return ''; const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso); return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()}`; };
 export const slashTime = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${slash(iso)} ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`; };
 export const num = (x: number) => x.toLocaleString('en-US');
-export const rate = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 1000) / 10}%` : '–');
+export const rate = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 1000) / 10}%` : 'n/a');
 
 /** A panel: from the bottom on the phone, from the right on a computer. Esc or ✕ closes. */
 export function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {

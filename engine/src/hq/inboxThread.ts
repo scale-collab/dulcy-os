@@ -109,7 +109,7 @@ export function appliedSettings(rep: Awaited<ReturnType<typeof replierDetail>> |
     found: !!v, clientId: rep?.client.id ?? mode?.clientId ?? '', clientName: rep?.client.name ?? mode?.clientName ?? '', rulesLine, mode,
     defaultMode: v?.defaultMode ?? '', minConfidence: v ? v.minConfidence : null, maxAuto: v ? v.maxAuto : null, alwaysReview: v?.alwaysReview ?? [], replyTypes: v?.replyTypes ?? [],
     tone: v?.tone ?? '', length: v?.length ?? '', handoff: v?.handoff ?? '', enabled: v ? v.enabled : null,
-    officeHours: v ? `${v.officeStart}–${v.officeEnd} ${v.timezone}${v.noWeekends ? ', no weekends' : ''}` : '', calendar,
+    officeHours: v ? `${v.officeStart} to ${v.officeEnd} ${v.timezone}${v.noWeekends ? ', no weekends' : ''}` : '', calendar,
     echoConfidence: policy.confidence, why: policy.why, auto: policy.auto, thisTypeAlwaysReview: !!v && !!intent && v.alwaysReview.includes(intent),
   };
 }

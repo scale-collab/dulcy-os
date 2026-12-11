@@ -54,7 +54,7 @@ test('campaignAlerts: the three conditions, their thresholds, and a calm "keep a
   assert.deepEqual(campaignAlerts(camp({ interested: 1 })).map((a) => a.code), ['interested']); // 5% of 20
   assert.deepEqual(campaignAlerts(camp({ interested: 1, sent: 1400 })).map((a) => a.code), []); // under 1,500 sent
   const a = campaignAlerts(camp({ bounced: 30 }), 'Dulcy')[0];
-  assert.match(a.title, /^Bounce 2\.5–4%: Dulcy: Dulcy 650$/);
+  assert.match(a.title, /^Bounce 2\.5 to 4%: Dulcy: Dulcy 650$/);
   assert.match(a.details, /keep an eye on it/); assert.match(a.details, /No Decision card, no escalation/);
 });
 

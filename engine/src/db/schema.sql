@@ -2257,3 +2257,8 @@ CREATE TABLE IF NOT EXISTS agent_area_calls (
   agent TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS agent_area_calls_at ON agent_area_calls (agent, at);
+-- Campaign plans can build their list from more than one source (Alex, 2026-12-11). 'discolike' (default, as before)
+-- or 'past_replies' (leads already in the client's EmailBison workspaces, from the Emails table). source_opts holds
+-- that source's settings: { workspaces: number[], statuses: string[], quiet_days: number, include_free: boolean }.
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_source TEXT NOT NULL DEFAULT 'discolike';
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS source_opts JSONB;

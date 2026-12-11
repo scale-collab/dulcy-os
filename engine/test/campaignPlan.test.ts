@@ -34,7 +34,7 @@ const stat = (client: string, sent: number, interested: number, over: Partial<Ca
 // Agency average across all: (10+20)/(1000+2000) = 1.00% per email.
 const others = [stat('B', 2000, 20)];
 
-test('SOP move: ≥70% of the agency rate = top off; 60–70% = flagged top off; below = new vertical; locked in = new offer or copy test', () => {
+test('SOP move: ≥70% of the agency rate = top off; 60 to 70% = flagged top off; below = new vertical; locked in = new offer or copy test', () => {
   const at = (interested: number, locked = false) => { const own = [stat('A', 1000, interested)]; return recommendMove(own, [...own, ...others], locked); };
   assert.equal(at(10).move, 'top_off');
   assert.doesNotMatch(at(10).why, /FLAGGED/);
@@ -250,7 +250,7 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.equal(tam.status, 'complete'); assert.equal(tam.count, 18_400); assert.equal(tam.version, 1);
   assert.equal(tam.source, JSON.stringify(FILTERS), 'the saved filters, as the Check TAM button sends them');
   assert.equal(tam.params.country, 'US'); assert.ok(tam.checkedAt); assert.match(String(tam.requestId), /^plan-tam:1:\d+$/);
-  assert.deepEqual(tam.notes, ['TAM 18,400 companies (~11,040 real) — big enough. Goal ~7,500 companies (3,000 leads).']);
+  assert.deepEqual(tam.notes, ['TAM 18,400 companies (~11,040 real), big enough. Goal ~7,500 companies (3,000 leads).']);
   assert.equal(discoCalls.length, 1, 'one free count');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Run Company Sample');
   assert.equal((await db.query('SELECT state FROM campaign_plans WHERE id=1')).rows[0].state, 'sample');
@@ -422,9 +422,9 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
 
 test('Check TAM note: big enough / small after widening / small / failed / no size goal (pure)', () => {
   const sz = { leadGoal: 3000, companiesNeeded: 7500, countYield: 0.6, enough: false, widened: ['employees 11-50 → 1-200'] };
-  assert.deepEqual(tamNote({ status: 'complete', count: 1240 }, sz), { note: 'TAM 1,240 companies (~744 real) — small; filters were widened as far as allowed. Goal ~7,500 companies (3,000 leads).', small: true });
-  assert.match(tamNote({ status: 'complete', count: 1240 }, { ...sz, enough: true, widened: [] }).note, /— small; below the size goal\./);
-  assert.deepEqual(tamNote({ status: 'complete', count: 20_000 }, sz), { note: 'TAM 20,000 companies (~12,000 real) — big enough. Goal ~7,500 companies (3,000 leads).', small: false });
+  assert.deepEqual(tamNote({ status: 'complete', count: 1240 }, sz), { note: 'TAM 1,240 companies (~744 real), small; filters were widened as far as allowed. Goal ~7,500 companies (3,000 leads).', small: true });
+  assert.match(tamNote({ status: 'complete', count: 1240 }, { ...sz, enough: true, widened: [] }).note, /, small; below the size goal\./);
+  assert.deepEqual(tamNote({ status: 'complete', count: 20_000 }, sz), { note: 'TAM 20,000 companies (~12,000 real), big enough. Goal ~7,500 companies (3,000 leads).', small: false });
   assert.deepEqual(tamNote({ status: 'complete', count: 900 }), { note: 'TAM 900 companies.', small: null });
   assert.deepEqual(tamNote({ status: 'error', message: 'The saved company filters are not valid JSON.' }, sz), { note: 'TAM check failed: The saved company filters are not valid JSON. The sample runs anyway.', small: null });
   assert.equal(STEP_NAMES['leadlist.tam'], 'Check TAM', 'the step\'s name in HQ history, the activity log and step notifications');
@@ -447,7 +447,7 @@ test('Check TAM small: the note says so plainly, and the sample still starts', {
   const { ll, state } = await planAtFilters({ leadGoal: 3000, companiesNeeded: 7500, countYield: 0.6, enough: false, widened: ['employees 11-50 → 1-200'] });
   const tam = JSON.parse(String(ll[F.tamCheck]));
   assert.equal(tam.status, 'complete'); assert.equal(tam.count, 1240);
-  assert.deepEqual(tam.notes, ['TAM 1,240 companies (~744 real) — small; filters were widened as far as allowed. Goal ~7,500 companies (3,000 leads).']);
+  assert.deepEqual(tam.notes, ['TAM 1,240 companies (~744 real), small; filters were widened as far as allowed. Goal ~7,500 companies (3,000 leads).']);
   assert.equal(ll[F.engineAction], 'Run Company Sample'); assert.equal(state, 'sample');
   const job = (await db.query(`SELECT status, result FROM jobs WHERE kind='leadlist.tam'`)).rows[0];
   assert.equal(job.status, 'succeeded'); assert.equal(job.result.small, true); assert.equal(job.result.count, 1240);

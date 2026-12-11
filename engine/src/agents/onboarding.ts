@@ -187,7 +187,7 @@ export function packageFromText(text: string): { domains: number; inboxes: numbe
 export function packageOf(row: Pick<OnboardRow, 'package_domains' | 'package_inboxes' | 'package_source' | 'package_by'> | null, hint: Facts['packageHint']): { domains: number; inboxes: number; source: string; isDefault: boolean } {
   if (row?.package_domains && row.package_by) return { domains: row.package_domains, inboxes: row.package_inboxes || row.package_domains * INBOXES_PER_DOMAIN, source: row.package_source || `set by ${row.package_by}`, isDefault: false };
   if (hint.domains) return { domains: hint.domains, inboxes: hint.inboxes || hint.domains * INBOXES_PER_DOMAIN, source: hint.source, isDefault: false };
-  return { domains: DEFAULT_PACKAGE.domains, inboxes: DEFAULT_PACKAGE.inboxes, source: 'default 50 domains / 100 inboxes — confirm (no size on the contract)', isDefault: true };
+  return { domains: DEFAULT_PACKAGE.domains, inboxes: DEFAULT_PACKAGE.inboxes, source: 'default 50 domains / 100 inboxes, confirm (no size on the contract)', isDefault: true };
 }
 
 /** "Hi Jane, …" form reminders: every 3 days from the day the form email went out (payment), at most 4, none once the form is in. Pure. */

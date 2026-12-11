@@ -77,7 +77,7 @@ test('youtube details: the channel templates, chapters kept, strict JSON', () =>
   const main = youtubeDescription('Alex Woung', 'Watch this next:', 'What you learn.', '0:00 Intro');
   assert.ok(main.startsWith('Watch this next: https://www.youtube.com/watch?v=PhPoRP3eyMc'));
   assert.match(main, /https:\/\/dulcy\.io/);
-  assert.match(main, /What you learn\.\n\n———\n\nChapters:\n0:00 Intro/);
+  assert.match(main, /What you learn\.\n\n•••\n\nChapters:\n0:00 Intro/);
   assert.ok(!main.includes('***'), 'no *** (Airtable rich text stores it as \\*\\*\\*, 2026-12-09)');
   const raw = youtubeDescription('Alex Woung Raw', 'ignored', 'Summary.');
   assert.ok(raw.startsWith('Summary.'));

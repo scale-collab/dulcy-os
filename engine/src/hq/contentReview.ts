@@ -163,7 +163,7 @@ export async function reviewClip(d: ReviewDeps, clipId: string, verb: keyof type
   const action = REVIEW_ACTION[verb];
   if (!action) return { status: 400, error: 'unknown review action' };
   const note = String(b.note ?? '').trim();
-  if (verb === 'changes' && (!note || note.length > 2000)) return { status: 400, error: 'Say what to change (1–2,000 characters).' };
+  if (verb === 'changes' && (!note || note.length > 2000)) return { status: 400, error: 'Say what to change (1 to 2,000 characters).' };
   if (b.finalClipId !== undefined && typeof b.finalClipId !== 'string') return { status: 400, error: 'Choose the exact final clip ID within this original project.' };
   // Content Center in the engine (step 3, contentPosts.ts): HQ records the decision itself; no n8n, no author check.
   if (d.engine) {
@@ -218,7 +218,7 @@ export async function reviewClip(d: ReviewDeps, clipId: string, verb: keyof type
 export async function reviewVideo(d: Pick<ReviewDeps, 'at' | 'db' | 'by'> & { engine?: unknown; cfg?: { contentAutopilot?: boolean } }, id: string, verdict: 'approve' | 'changes', noteIn: unknown): Promise<ReviewResult> {
   if (!REC.test(id)) return { status: 400, error: 'not a content record id' };
   const note = String(noteIn ?? '').trim();
-  if (verdict === 'changes' && (!note || note.length > 2000)) return { status: 400, error: 'Say what to change (1–2,000 characters).' };
+  if (verdict === 'changes' && (!note || note.length > 2000)) return { status: 400, error: 'Say what to change (1 to 2,000 characters).' };
   const r = await d.at.get(CONTENT, id, [CF.title, XF.finalAssetUrl, XF.finalAssetId]);
   if (!r) return { status: 404, error: 'video not found' };
   const title = s(r.fields[CF.title]) || 'Untitled';

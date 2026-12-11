@@ -222,7 +222,7 @@ export function sequenceFromReview(f: Record<string, unknown>): { update: Record
     }
     update[CC.variants[i]] = String(detected);
   });
-  if (!Object.keys(update).length) throw new Error('No approved Email 1–4 review copy is available to copy.');
+  if (!Object.keys(update).length) throw new Error('No approved Email 1 to 4 review copy is available to copy.');
   return { update, counts };
 }
 /** The approval decision as the screen reads it. Pure. */

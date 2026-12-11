@@ -24,5 +24,5 @@ test('portal lead list rows: the old Softr rows, Keep titles only, no left-out l
   // MJJ 2026-12-04: one-sentence Keep/Cut, a lookalike list (no industry filter), DiscoLike employee_range, a state filter.
   assert.equal(keepTitles("Keep: Founder, Co-Founder, Owner, Head / VP / Director of Product. Cut: marketing, interns. Direct emails only."), 'Founder, Co-Founder, Owner, Head / VP / Director of Product');
   const mjj = { fldC2hZQ3gSqLmi1y: JSON.stringify({ country: ['US'], state: ['FL', 'GA'], employee_range: '1,500', phrase_match: ['fine jewelry brand', '"18K gold jewelry"', '("watch repair" OR "ring sizing")'] }) };
-  assert.deepEqual(listRows(mjj, ''), { industries: 'Fine jewelry brand, 18K gold jewelry, Watch repair, Ring sizing', geo: 'United States (FL, GA only)', size: '1–500 employees', titles: '' });
+  assert.deepEqual(listRows(mjj, ''), { industries: 'Fine jewelry brand, 18K gold jewelry, Watch repair, Ring sizing', geo: 'United States (FL, GA only)', size: '1 to 500 employees', titles: '' });
 });

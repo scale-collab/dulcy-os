@@ -240,8 +240,8 @@ function Numbers({ c }: { c: CampaignDetailB3['campaign'] }) {
     // The limits (RULES.md): over 2.5% = watch, over 4% = pause. A finished campaign keeps its colour, without the action.
     { label: 'Bounce', v: `${c.bounce}%`, sub: !c.sent ? undefined : c.bounce > 4 ? (c.group === 'live' ? 'over 4%: pause' : 'over 4%') : c.bounce > 2.5 ? (c.group === 'live' ? 'over 2.5%: watch' : 'over 2.5%') : 'under 2.5%', tone: c.bounce > 4 ? 'text-bad' : c.bounce > 2.5 ? 'text-warn' : undefined, pill: k?.bounces.rating },
     { label: 'Leads used', v: `${used}%`, sub: c.totalLeads ? `${num(c.contacted)} of ${num(c.totalLeads)}` : undefined, bar: c.progress },
-    { label: 'Emails / positive reply', v: k?.perPositive ? `1 / ${num(k.perPositive)}` : '—', sub: k?.perPositive ? 'sent for each interested reply' : 'no interested reply yet' },
-    { label: 'Emails / meeting', v: k?.perMeeting ? `1 / ${num(k.perMeeting)}` : '—', sub: k?.perMeeting ? 'sent for each meeting' : 'no meeting yet' },
+    { label: 'Emails / positive reply', v: k?.perPositive ? `1 / ${num(k.perPositive)}` : 'n/a', sub: k?.perPositive ? 'sent for each interested reply' : 'no interested reply yet' },
+    { label: 'Emails / meeting', v: k?.perMeeting ? `1 / ${num(k.perMeeting)}` : 'n/a', sub: k?.perMeeting ? 'sent for each meeting' : 'no meeting yet' },
   ];
   return (
     <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -356,8 +356,8 @@ function Senders({ accounts, clientKey }: { accounts: CampaignAccountB3[]; clien
                       <tr key={a.id} className="align-top">
                         <td className="px-4 py-1.5 font-medium text-fg">{a.email || <span className="text-muted">Inbox not found in Email Accounts</span>}</td>
                         <td className="px-3 py-1.5"><span className="inline-flex items-center gap-1.5"><StatusDot tone={a.warmupOff ? 'bad' : st?.tone ?? 'idle'} label={st?.label ?? 'Unknown'} /><span className="text-fg-2">{st?.label ?? 'Unknown'}{a.warmupOff && <span className="text-bad"> · warm-up OFF</span>}</span></span></td>
-                        <td className="tabular px-3 py-1.5 text-right">{a.dailyLimit ?? '–'}</td><td className="tabular px-3 py-1.5 text-right">{a.warmupLimit ?? '–'}</td>
-                        <td className="tabular px-3 py-1.5 text-right">{a.warmup ?? '–'}</td>
+                        <td className="tabular px-3 py-1.5 text-right">{a.dailyLimit ?? 'n/a'}</td><td className="tabular px-3 py-1.5 text-right">{a.warmupLimit ?? 'n/a'}</td>
+                        <td className="tabular px-3 py-1.5 text-right">{a.warmup ?? 'n/a'}</td>
                         <td className="px-4 py-1.5"><Placement a={a} />{a.placement?.why && a.score === null && <div className="text-xs text-muted">{a.placement.why}</div>}</td>
                       </tr>
                     );

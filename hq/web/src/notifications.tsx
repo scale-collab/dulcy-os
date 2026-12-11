@@ -383,7 +383,7 @@ function UrgentCalls({ readOnly }: { readOnly: boolean }) {
   };
   const saveQuiet = async () => {
     setBusy('quiet');
-    if (await save({ quietStart: quiet.start, quietEnd: quiet.end })) showToast({ text: `Quiet hours ${quiet.start}–${quiet.end} (New York time).` });
+    if (await save({ quietStart: quiet.start, quietEnd: quiet.end })) showToast({ text: `Quiet hours ${quiet.start} to ${quiet.end} (New York time).` });
     setBusy('');
   };
 

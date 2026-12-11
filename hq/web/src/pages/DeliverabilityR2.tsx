@@ -126,12 +126,12 @@ export function StatsStrip({ s, days }: { s: StatsRowR2; days: number }) {
   return (
     <div className="rounded-xl border border-line bg-surface px-4 py-2.5" aria-label="Other stats">
       <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-        {cell('Sent', s.sent === null ? '–' : nf(s.sent), s.campaigns ? `${s.campaigns} campaign${s.campaigns === 1 ? '' : 's'}` : undefined)}
+        {cell('Sent', s.sent === null ? 'n/a' : nf(s.sent), s.campaigns ? `${s.campaigns} campaign${s.campaigns === 1 ? '' : 's'}` : undefined)}
         {cell('Replies', nf(s.replies), `${days} days`)}
         {cell('Interested', nf(s.interested), s.replies ? `${Math.round((s.interested / s.replies) * 100)}% of replies` : undefined)}
         {cell('Meetings', nf(s.meetings), `${days} days`)}
         {cell('Bounces', nf(s.bounces), s.bisonBounced != null && s.bisonBounced !== s.bounces ? `${days} days with a notice · EmailBison ${nf(s.bisonBounced)} lifetime` : `${days} days`)}
-        {cell('Bounce rate', s.bounceRate === null ? '–' : `${s.bounceRate}%`, s.bounceRate === null ? 'pick a campaign' : `bounced / contacted${s.campaigns === 1 ? '' : `, ${s.campaigns} campaigns`}`)}
+        {cell('Bounce rate', s.bounceRate === null ? 'n/a' : `${s.bounceRate}%`, s.bounceRate === null ? 'pick a campaign' : `bounced / contacted${s.campaigns === 1 ? '' : `, ${s.campaigns} campaigns`}`)}
       </div>
       <p className="mt-1 text-[11px] text-muted max-sm:text-xs">{s.note}</p>
     </div>
@@ -229,7 +229,7 @@ function BuyForm({ clients, client, onCancel, onDone }: { clients: { key: string
         <Select label="Inbox provider" value={provider} onChange={setProvider} options={[{ value: 'Google', label: 'Google inboxes' }, { value: 'Microsoft', label: 'Microsoft inboxes' }]} />
         <Select label="Domain ending" value={tld} onChange={setTld} options={['.com', '.co', '.net'].map((t) => ({ value: t, label: t }))} />
       </div>
-      <p className="mt-2 text-sm text-fg-2"><span className="tabular font-semibold">{valid ? count : '–'}</span> domains = <span className="tabular font-semibold">{valid ? count * 2 : '–'}</span> inboxes{valid ? ` · about ${usd(count * 2 * 2.5)}/month for the inboxes` : ''}. Names, sender and password come from the client's onboarding (n8n).</p>
+      <p className="mt-2 text-sm text-fg-2"><span className="tabular font-semibold">{valid ? count : 'n/a'}</span> domains = <span className="tabular font-semibold">{valid ? count * 2 : 'n/a'}</span> inboxes{valid ? ` · about ${usd(count * 2 * 2.5)}/month for the inboxes` : ''}. Names, sender and password come from the client's onboarding (n8n).</p>
       <label className="mt-2 flex min-h-10 items-start gap-2 text-sm text-fg">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} className="mt-1 h-4 w-4 accent-[var(--accent)]" />
         <span>Save a purchase request. Nothing is bought: you approve the exact quote next.</span>

@@ -283,16 +283,16 @@ function InvoiceSheet({ inv, onClose }: { inv: FinanceInvoice; onClose: () => vo
       <div className="mt-1 text-sm text-muted">{inv.number || 'Invoice'} · Xero (read only)</div>
       <div className="mt-4 grid grid-cols-2 gap-3">
         <Tile label="Still owed" v={usd(x ? x.amountDue : inv.amount)} bad={late} />
-        <Tile label={late ? 'Days late' : 'Due'} v={late ? String(x?.daysOverdue ?? '–') : slashDate(x?.due ?? inv.due) || '–'} sub={late ? `due ${slashDate(x?.due ?? inv.due)}` : undefined} bad={late} />
+        <Tile label={late ? 'Days late' : 'Due'} v={late ? String(x?.daysOverdue ?? 'n/a') : slashDate(x?.due ?? inv.due) || 'n/a'} sub={late ? `due ${slashDate(x?.due ?? inv.due)}` : undefined} bad={late} />
       </div>
       {error && <div className="mt-4"><ErrorBox error={error} /></div>}
       {!x && !error && <div className="mt-5 space-y-2" aria-label="Loading"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-1/2" /></div>}
       {x && (
         <>
           <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
-            <Fact k="Invoice date" v={slashDate(x.date) || '–'} />
-            <Fact k="Due date" v={slashDate(x.due) || '–'} />
-            <Fact k="Status" v={STATUS[x.status] ?? (x.status ? x.status[0] + x.status.slice(1).toLowerCase() : '–')} />
+            <Fact k="Invoice date" v={slashDate(x.date) || 'n/a'} />
+            <Fact k="Due date" v={slashDate(x.due) || 'n/a'} />
+            <Fact k="Status" v={STATUS[x.status] ?? (x.status ? x.status[0] + x.status.slice(1).toLowerCase() : 'n/a')} />
             <Fact k="Total" v={usd(x.total)} />
             <Fact k="Paid" v={usd(x.paid)} />
             {x.reference && <Fact k="Reference" v={x.reference} />}
@@ -431,7 +431,7 @@ function Cards({ cards, totals, empty, source }: { cards: FinanceCard[] | null; 
 }
 
 /** "2026-11-01" → "11/1"; the sheet's "12/10/2026" → "12/10". */
-const dueOf = (x: string) => { const m = /^(\d{1,2})\/(\d{1,2})\/\d{4}$/.exec(x.trim()); return m ? `${Number(m[1])}/${Number(m[2])}` : slashDate(x) || x || '–'; };
+const dueOf = (x: string) => { const m = /^(\d{1,2})\/(\d{1,2})\/\d{4}$/.exec(x.trim()); return m ? `${Number(m[1])}/${Number(m[2])}` : slashDate(x) || x || 'n/a'; };
 const rangeOf = (m: FinanceMonth) => `${slashDate(m.from)} to ${slashDate(m.to)}`;
 function Tile({ label, v, sub, bad, onClick }: { label: string; v: string; sub?: string; bad?: boolean; onClick?: () => void }) {
   const inner = (

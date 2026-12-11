@@ -62,6 +62,6 @@ export async function closeLookup(cfg: Pick<Config, 'closeApiKey'>, who: { owner
 
 export const CLOSE_LOOKUP_TOOL = {
   name: 'close_lookup',
-  description: "Read Close (Dulcy's own CRM) live, read-only: find leads by words (company, person, email) or an exact email; with lead_id get the lead's contacts, opportunities and its recent emails, SMS, calls, notes and meetings (newest first) — the real prospect / client conversation.",
+  description: "Read Close (Dulcy's own CRM) live, read-only: find leads by words (company, person, email) or an exact email; with lead_id get the lead's contacts, opportunities and its recent emails, SMS, calls, notes and meetings (newest first), the real prospect / client conversation.",
   input_schema: { type: 'object', properties: { search: { type: 'string' }, email: { type: 'string' }, lead_id: { type: 'string', description: 'lead_… from a search' }, activities: { type: 'integer', minimum: 1, maximum: 50 } }, additionalProperties: false },
 } as const;

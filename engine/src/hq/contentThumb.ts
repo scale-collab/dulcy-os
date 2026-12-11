@@ -12,6 +12,7 @@ import { PermanentError } from '../errors.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { createFrameio, type FrameItem } from '../providers/frameio.js';
 import { createOpenAIClient } from '../providers/openai.js';
+import { noDashesDeep } from '../noDashes.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache, parsePrep } from './content.js';
 import { FRAME_PROJECT, contentJobActive, startContentJob, type ContentJob } from './contentJobs.js';
@@ -190,11 +191,11 @@ export function thumbnailPng(answer: any): Uint8Array {
 }
 /** n8n's channel descriptions, with the video's chapters after the summary (as HQ's template). Pure. */
 export function youtubeDescription(channel: string, bridge: string, summary: string, chapters = ''): string {
-  const ch = chapters.trim() ? `\n\n———\n\nChapters:\n${chapters.trim()}` : '';
+  const ch = chapters.trim() ? `\n\n•••\n\nChapters:\n${chapters.trim()}` : '';
   if (channel === 'Alex Woung Raw') {
-    return `${summary}${ch}\n\n———\n\nConnect with me:\n\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/\nYoutube Main: https://www.youtube.com/@alexwoung`;
+    return `${summary}${ch}\n\n•••\n\nConnect with me:\n\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/\nYoutube Main: https://www.youtube.com/@alexwoung`;
   }
-  return `${bridge} https://www.youtube.com/watch?v=PhPoRP3eyMc\n\n———\n\nDo you want done-for-you cold email:\nhttps://dulcy.io\n\nJoin Agency Ignition:\nhttps://agencyignition.io/ (7-day free trial)\n\nWant help to hit a $100k/mo (1:1):\nhttps://dealflux.io/\n\n———\n\n${summary}${ch}\n\n———\n\nConnect with me:\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/`;
+  return `${bridge} https://www.youtube.com/watch?v=PhPoRP3eyMc\n\n•••\n\nDo you want done-for-you cold email:\nhttps://dulcy.io\n\nJoin Agency Ignition:\nhttps://agencyignition.io/ (7-day free trial)\n\nWant help to hit a $100k/mo (1:1):\nhttps://dealflux.io/\n\n•••\n\n${summary}${ch}\n\n•••\n\nConnect with me:\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/`;
 }
 /** What the details are written from (2026-12-09): the cut transcript Sienna saves, else the script, else the idea. */
 export function youtubeSource(f: { transcript?: string; script?: string; description?: string }): { text: string; kind: 'transcript' | 'script' | 'idea' | 'none' } {
@@ -222,7 +223,7 @@ export function youtubeJson(answer: any): { title: string; bridgeSentence: strin
   let text = String(answer?.output_text ?? '');
   if (!text) for (const o of Array.isArray(answer?.output) ? answer.output : []) for (const c of Array.isArray(o?.content) ? o.content : []) if (c?.type === 'output_text' && !text) text = String(c.text ?? '');
   let j: any;
-  try { j = JSON.parse(text); } catch { throw new PermanentError('OpenAI did not return valid YouTube details.'); }
+  try { j = noDashesDeep(JSON.parse(text)); } catch { throw new PermanentError('OpenAI did not return valid YouTube details.'); }
   if (!j || typeof j.title !== 'string' || typeof j.summary !== 'string') throw new PermanentError('OpenAI did not return valid YouTube details.');
   return { title: j.title, bridgeSentence: String(j.bridgeSentence ?? ''), summary: j.summary };
 }

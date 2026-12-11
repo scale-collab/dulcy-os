@@ -47,7 +47,7 @@ test("launch next by: Alex's example (10,000 leads, 50 inboxes × 15 a day = 750
   assert.equal(r.date, '2027-01-28');
   assert.equal(r.now, false);
   assert.equal(r.unknown, '');
-  assert.equal(r.basis, "10,000 leads × 3 emails = 30,000 emails; full volume 750 emails a day (50 inboxes' daily limits), 600 new leads a day, 2 days between emails, Mon–Fri");
+  assert.equal(r.basis, "10,000 leads × 3 emails = 30,000 emails; full volume 750 emails a day (50 inboxes' daily limits), 600 new leads a day, 2 days between emails, Mon to Fri");
   assert.equal(LAUNCH_HINT, 'after this day the inboxes have spare capacity');
   // Every sending day before it sends the full 750 (the start-up days, held down by the new-leads cap, do not count).
   const before = launchNextBy({ ...base(), totalLeads: 10_000, steps: 3, perDay: 750, newPerDay: 750, start: '2026-12-07' });

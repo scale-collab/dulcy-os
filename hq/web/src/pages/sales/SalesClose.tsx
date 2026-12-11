@@ -19,8 +19,8 @@ function useClose() {
   useEffect(load, [load]);
   return { period, setPeriod, d, error, load };
 }
-const pct = (x: number | null) => (x === null ? '–' : `${x % 1 ? x.toFixed(1) : x}%`);
-const days = (x: number | null) => (x === null ? '–' : `${x % 1 ? x.toFixed(1) : x} d`);
+const pct = (x: number | null) => (x === null ? 'n/a' : `${x % 1 ? x.toFixed(1) : x}%`);
+const days = (x: number | null) => (x === null ? 'n/a' : `${x % 1 ? x.toFixed(1) : x} d`);
 
 /** Round 4 (Alex 2026-11-28: "where's the percentages?"): the first thing in Pipeline and Funnel is the
  *  close rate and each stage-to-stage conversion ("Call booked → Call done 62%"), counts underneath. */
@@ -77,7 +77,7 @@ export function ClosePipeline({ fallback }: { fallback: ReactNode }) {
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Tile label="Opportunities" v={String(f.total)} sub={`previous period ${f.prev.total}`} />
               <Tile label="Average time to close" v={days(f.avgDaysToClose)} sub={`booked → won · previous period ${days(f.prev.avgDaysToClose)}`} />
-              <Tile label="Average value per win" v={f.avgWinValue === null ? '–' : `${usd(f.avgWinValue)}${f.valuePeriod === 'monthly' ? '/mo' : ''}`} sub={`previous period ${f.prev.avgWinValue === null ? '–' : usd(f.prev.avgWinValue)}${f.valuePeriod === 'mixed' ? ' · mixed periods' : ''}`} />
+              <Tile label="Average value per win" v={f.avgWinValue === null ? 'n/a' : `${usd(f.avgWinValue)}${f.valuePeriod === 'monthly' ? '/mo' : ''}`} sub={`previous period ${f.prev.avgWinValue === null ? 'n/a' : usd(f.prev.avgWinValue)}${f.valuePeriod === 'mixed' ? ' · mixed periods' : ''}`} />
               <Tile label="Still open" v={share(p.open)} sub={`${p.open} open · ${p.won} won · ${p.lost} lost`} />
             </div>
             {/* The funnel: how far this period's opportunities got, step by step. */}
@@ -128,7 +128,7 @@ function FunnelRow({ s, i, total, prev }: { s: SalesFunnelSide['steps'][number];
         <span className="flex items-center gap-1.5"><span className="min-w-0 break-words text-[15px] font-medium text-fg sm:truncate">{s.label}</span>{i > 0 && <Icon name="chevronRight" size={13} className="hidden text-faint sm:block" />}<span className="hidden truncate text-xs text-muted sm:inline">{s.stages.join(', ')}</span></span>
         <span className="mt-1 block h-2 rounded-full bg-sunken" aria-hidden="true"><span className="block h-2 rounded-full bg-accent" style={{ width: `${Math.max(s.reached ? 2 : 0, s.pctOfTotal ?? 0)}%` }} /></span>
       </span>
-      <span className="w-20 text-right"><span className="tabular block text-[15px] font-bold text-fg">{pct(s.pctOfTotal)}</span><span className="tabular block text-[11px] text-muted">{s.reached} · previous {p ? pct(p.pctOfTotal) : '–'}</span></span>
+      <span className="w-20 text-right"><span className="tabular block text-[15px] font-bold text-fg">{pct(s.pctOfTotal)}</span><span className="tabular block text-[11px] text-muted">{s.reached} · previous {p ? pct(p.pctOfTotal) : 'n/a'}</span></span>
       <span className="tabular hidden w-16 text-right text-sm text-fg-2 sm:block">{i === 0 ? '' : pct(s.pctOfPrev)}</span>
       <span className="w-16 text-right"><span className="tabular block text-sm font-semibold text-fg">{i === 0 ? '' : days(s.daysFromPrev)}</span>{i > 0 && <span className="tabular block text-[11px] text-muted">{s.daysN ? `${s.daysN} deal${s.daysN === 1 ? '' : 's'}` : ''}</span>}</span>
     </li>

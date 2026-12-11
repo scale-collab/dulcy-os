@@ -46,7 +46,7 @@ export function PeriodPicker({ value, onChange, keys = KEYS, pick }: { value: Pe
           <button disabled={!isDay(from) || !isDay(to)} onClick={() => set({ key: 'custom', from, to })} className="min-h-10 rounded-xl bg-ink px-4 text-sm font-semibold text-ink-fg disabled:opacity-40">Show</button>
         </div>
       )}
-      {pick && <div className="text-xs text-muted">{pick.now.label} ({slash(pick.now.from)}–{slash(pick.now.to)}) vs {pick.prev.label} ({slash(pick.prev.from)}–{slash(pick.prev.to)})</div>}
+      {pick && <div className="text-xs text-muted">{pick.now.label} ({slash(pick.now.from)} to {slash(pick.now.to)}) vs {pick.prev.label} ({slash(pick.prev.from)} to {slash(pick.prev.to)})</div>}
     </div>
   );
 }
@@ -96,8 +96,8 @@ export function CompareChart({ title, now, prev, labels, nowLabel, prevLabel, fm
         </svg>
         {at !== null && (
           <div className="pointer-events-none absolute top-0 z-10 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-xs shadow-pop" style={{ left: `${Math.min(70, (x(at) / W) * 100)}%` }}>
-            <div className="tabular text-fg"><span className="font-semibold">{labels.now[at] ?? '–'}</span>: {at < now.length ? fmt(now[at]) : '–'}</div>
-            <div className="tabular text-muted">{labels.prev[at] ?? '–'}: {at < prev.length ? fmt(prev[at]) : '–'}</div>
+            <div className="tabular text-fg"><span className="font-semibold">{labels.now[at] ?? 'n/a'}</span>: {at < now.length ? fmt(now[at]) : 'n/a'}</div>
+            <div className="tabular text-muted">{labels.prev[at] ?? 'n/a'}: {at < prev.length ? fmt(prev[at]) : 'n/a'}</div>
           </div>
         )}
       </div>

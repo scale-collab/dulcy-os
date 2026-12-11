@@ -75,7 +75,7 @@ export function periodPair(q: Record<string, string | undefined>, today: string)
   if (p === 'half') {
     const hy = q.y ? num(q.y) : y;
     if (!yearOk(hy)) return { error: 'Pick a year.' };
-    const h1: PRange = { from: first(hy, 1), to: first(hy, 7), label: `Jan–Jun ${hy}` }, h2: PRange = { from: first(hy, 7), to: first(hy + 1, 1), label: `Jul–Dec ${hy}` };
+    const h1: PRange = { from: first(hy, 1), to: first(hy, 7), label: `Jan to Jun ${hy}` }, h2: PRange = { from: first(hy, 7), to: first(hy + 1, 1), label: `Jul to Dec ${hy}` };
     if (h2.from > today) return { error: `The second half of ${hy} has not started yet.` };
     // The later half first (compared with the earlier one), as every other choice.
     return { cur: { ...h2, to: h2.to > tomorrow ? tomorrow : h2.to, label: h2.to > tomorrow ? `${h2.label} so far` : h2.label }, prev: h1 };

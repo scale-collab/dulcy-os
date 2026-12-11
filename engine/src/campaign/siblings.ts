@@ -10,7 +10,7 @@
 import type { Db } from '../db/pool.js';
 
 /** Plan states the pipeline still moves on (= campaignPlan.ts ACTIVE; a test keeps them equal). */
-export const IN_PROGRESS = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
+export const IN_PROGRESS = ['planning', 'import', 'filters', 'tam', 'sample', 'approval1', 'expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 /** Hand-built campaigns (hq_auto_launch) still on their way to live. */
 const AUTO_LAUNCH_ON_THE_WAY = ['spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 /** At most this many sibling domains go with one list step (the expansion's own limit is 100,000). */
@@ -32,13 +32,15 @@ export function capRefusal(client: string, inProgress: { id: number }[], max: nu
 /**
  * The usable companies (Tier 1 / Tier 2) already in this client's OTHER plan lists that are in progress or live, for a
  * list step of `listRec`. Empty when the list is not a plan's list or has no siblings. A list-only plan's list (2026-12-02:
- * often for a prospect, not the client's own outreach) neither gives nor takes exclusions.
+ * often for a prospect, not the client's own outreach) neither gives nor takes exclusions. A past-replies list (2026-12-11:
+ * people who already replied, written to in their old thread) gives none either: its companies stay open to a new
+ * DiscoLike list (the same person is kept out by the import's own check, emails in other lists of the client).
  */
 export async function siblingDomains(db: Db, listRec: string): Promise<string[]> {
   const r = await db.query(
     `SELECT DISTINCT c.domain FROM campaign_plans me
        JOIN campaign_plans o ON o.ws_rec = me.ws_rec AND o.id <> me.id AND o.lead_list_rec IS NOT NULL AND o.lead_list_rec <> me.lead_list_rec
-        AND (o.state = ANY($2) OR o.state = 'live') AND NOT o.list_only
+        AND (o.state = ANY($2) OR o.state = 'live') AND NOT o.list_only AND o.list_source <> 'past_replies'
        JOIN lead_companies c ON c.list_id = o.lead_list_rec AND c.tier <> 'Cut'
       WHERE me.lead_list_rec = $1 AND NOT me.list_only
       LIMIT $3`, [listRec, IN_PROGRESS, SIBLING_DOMAINS_MAX]);

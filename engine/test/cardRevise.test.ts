@@ -55,7 +55,7 @@ test('revision helpers (pure): the estimate learns from history (median), the no
   assert.equal(estimateFrom([1_000], 'list'), 10_000, 'at least 10 s');
   assert.equal(revisionNote({ state: 'working', agent: 'Atlas', error: null, kind: 'list' }), 'Atlas is making the changes…');
   assert.equal(revisionNote({ state: 'timeout', agent: 'Riley', error: null, kind: 'routine' }), NO_REVISION);
-  assert.match(revisionNote({ state: 'failed', agent: 'Ada', error: 'no key', kind: 'generic' }), /^The revision failed \(no key\) — approve, reject or ask again\.$/);
+  assert.match(revisionNote({ state: 'failed', agent: 'Ada', error: 'no key', kind: 'generic' }), /^The revision failed \(no key\)\. Approve, reject or ask again\.$/);
   const snap = { title: 'Riley: n8n reply webhook drops long messages', agent: 'Riley', client: 'Dulcy', pile: 'Fixes' as const, issue: 'i', checked: 'c', fix: 'f', details: '', action: 'Apply Riley Fix', created: '' };
   const row = { decision_rec: 'recOLD0000000000A', agent: 'Riley', card: snap, started_at: new Date('2026-12-02T10:00:00Z') };
   const card = (over: Partial<ReturnType<typeof toCard>>) => ({ ...toCard({ id: 'recX', fields: {}, createdTime: '2026-12-02T10:10:00Z' } as any), agent: 'Riley', client: 'Dulcy', ...over });

@@ -444,12 +444,12 @@ function DomainGroup({ g, showClient, canEdit, live, onSaved, pick }: { g: Inbox
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2"><span className="min-w-0 break-all text-sm font-semibold text-fg">{i.email}</span><Pill tone={STATUS[i.status].pill}>{STATUS[i.status].label}</Pill></div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  <Metric label="Cold" v={i.dailyLimit === null ? '–' : `${i.dailyLimit}/day`} />
-                  <Metric label="Warm-up" v={i.warmupLimit === null ? '–' : `${i.warmupLimit}/day`} />
-                  <Metric label="Placement" v={i.warmup === null ? '–' : `${i.warmup}%`} tone={tone(i.warmup, 50, 70)} />
+                  <Metric label="Cold" v={i.dailyLimit === null ? 'n/a' : `${i.dailyLimit}/day`} />
+                  <Metric label="Warm-up" v={i.warmupLimit === null ? 'n/a' : `${i.warmupLimit}/day`} />
+                  <Metric label="Placement" v={i.warmup === null ? 'n/a' : `${i.warmup}%`} tone={tone(i.warmup, 50, 70)} />
                   <Metric label="Warm-up" v={warmupCell(i)} tone={i.warmupOff ? 'bad' : undefined} />
-                  <Metric label="Test" v={i.score === null ? '–' : `${i.score}%`} tone={tone(i.score, 60, 75)} />
-                  <Metric label="Bounce" v={i.bounce === null ? '–' : `${i.bounce}%`} tone={i.bounce === null ? undefined : i.bounce > 4 ? 'bad' : i.bounce > 2.5 ? 'warn' : undefined} />
+                  <Metric label="Test" v={i.score === null ? 'n/a' : `${i.score}%`} tone={tone(i.score, 60, 75)} />
+                  <Metric label="Bounce" v={i.bounce === null ? 'n/a' : `${i.bounce}%`} tone={i.bounce === null ? undefined : i.bounce > 4 ? 'bad' : i.bounce > 2.5 ? 'warn' : undefined} />
                 </div>
                 {i.reasons.length > 0 && <div className="mt-1.5 text-sm leading-snug text-fg-2">{i.reasons.map((r) => r.text).join(' · ')}</div>}
                 {canEdit && !pick && edit !== i.id && <button onClick={() => setEdit(i.id)} className="mt-1.5 min-h-9 text-sm font-semibold text-accent-ink hover:underline">Edit limits</button>}
@@ -465,9 +465,9 @@ function DomainGroup({ g, showClient, canEdit, live, onSaved, pick }: { g: Inbox
 
 const WHY_CELL: Record<string, string> = { resting: 'off (resting)', replacing: 'off (replacing)', spam: 'off (spam review)', bounces: 'off (EmailBison)' };
 /** Round 2: expected warm-up off reads "off (resting)"; only an unexpected off is a red "OFF". */
-const warmupCell = (i: Pick<InboxRow, 'warmupOff' | 'warmupWhy' | 'warmupOn'>) => (i.warmupOff ? 'OFF' : i.warmupWhy ? WHY_CELL[i.warmupWhy] ?? 'off' : i.warmupOn ? 'on' : '–');
+const warmupCell = (i: Pick<InboxRow, 'warmupOff' | 'warmupWhy' | 'warmupOn'>) => (i.warmupOff ? 'OFF' : i.warmupWhy ? WHY_CELL[i.warmupWhy] ?? 'off' : i.warmupOn ? 'on' : 'n/a');
 function InboxTableRow({ i, canEdit, editing, onEdit, live, onSaved, pick }: { i: InboxRow; canEdit: boolean; editing: boolean; onEdit: () => void; live: boolean; onSaved: () => void; pick: BulkPick }) {
-  const num = (x: number | null, t?: 'bad' | 'warn', suffix = '') => <span className={cx('tabular', t === 'bad' ? 'font-semibold text-bad' : t === 'warn' ? 'font-semibold text-warn' : 'text-fg-2')}>{x === null ? '–' : `${x}${suffix}`}</span>;
+  const num = (x: number | null, t?: 'bad' | 'warn', suffix = '') => <span className={cx('tabular', t === 'bad' ? 'font-semibold text-bad' : t === 'warn' ? 'font-semibold text-warn' : 'text-fg-2')}>{x === null ? 'n/a' : `${x}${suffix}`}</span>;
   return (
     <>
       <tr className="align-top">
@@ -538,7 +538,7 @@ function PlacementRow({ x }: { x: PlacementDomain }) {
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-hover sm:px-5">
         <StatusDot tone={STATUS[x.status].tone} label={STATUS[x.status].label} />
         <span className="min-w-0 flex-1 break-all text-sm font-medium text-fg">{x.domain}</span>
-        <span className={cx('tabular w-12 shrink-0 text-right text-sm font-bold', x.status === 'spam' ? 'text-bad' : x.status === 'risk' ? 'text-warn' : 'text-fg')}>{x.score === null ? '—' : `${x.score}%`}</span>
+        <span className={cx('tabular w-12 shrink-0 text-right text-sm font-bold', x.status === 'spam' ? 'text-bad' : x.status === 'risk' ? 'text-warn' : 'text-fg')}>{x.score === null ? 'n/a' : `${x.score}%`}</span>
         <span className="tabular w-11 shrink-0 text-right text-xs text-muted">{md(x.date)}</span>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} size={16} className="text-faint" />
       </button>
@@ -547,7 +547,7 @@ function PlacementRow({ x }: { x: PlacementDomain }) {
           {x.inboxes.map((i) => (
             <li key={i.email} className="flex flex-wrap items-center justify-between gap-x-3 text-xs">
               <span className="min-w-0 break-all text-fg-2">{i.email}</span>
-              <span className="tabular text-muted">{i.score ?? '—'}%{i.google !== null ? ` · Google ${i.google}%` : ''}{i.outlook !== null ? ` · Outlook ${i.outlook}%` : ''}</span>
+              <span className="tabular text-muted">{i.score ?? 'n/a'}%{i.google !== null ? ` · Google ${i.google}%` : ''}{i.outlook !== null ? ` · Outlook ${i.outlook}%` : ''}</span>
             </li>
           ))}
         </ul>
