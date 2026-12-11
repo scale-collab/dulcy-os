@@ -48,6 +48,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const [replyOpen, setReplyOpen] = useState<number | null>(null);
   // The side thread panel needs room next to the messages (Alex 2026-12-04: "squeezed on desktop"): below 1280 px it opens as a sheet.
   const wide = useWide('(min-width: 1280px)');
+  const phone = !useWide('(min-width: 640px)'); // phone: short placeholder so it fits on one line (Alex 2026-12-11)
   // Alex 2026-11-29: the agent and the chats stay reachable at the top however long the conversation is
   // (a pinned bar under the top menu); tap the agent to switch.
   const [showAgents, setShowAgents] = useState(false);
@@ -412,7 +413,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
             <div className={cx('rounded-2xl border border-line-strong bg-surface p-1.5 shadow-pop transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft', owner ? 'pl-1.5' : 'pl-4', dragging && 'border-accent ring-4 ring-accent-soft')}>
               {owner && <AttachmentChips items={att.items} onRemove={att.remove} />}
               {dragging && <div className="px-2 pb-1 text-xs font-medium text-accent-ink">Drop to attach (up to {att.limits.perMessage} files)</div>}
-              <div className="flex items-end gap-2">
+              <div className="flex items-end gap-1 sm:gap-2">
                 {owner && (
                   <>
                     <input ref={fileInput} type="file" multiple accept={CHAT_FILE_ACCEPT} className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="chat-file-input"
@@ -423,11 +424,11 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
                     </button>
                   </>
                 )}
-                <textarea ref={input} value={text} onChange={(e) => typed(e.target.value)} rows={1} maxLength={4000} placeholder={view.threadId ? `Reply to ${name}…` : `Message ${name}…`} aria-label={`Message ${name}`}
+                <textarea ref={input} value={text} onChange={(e) => typed(e.target.value)} rows={1} maxLength={4000} placeholder={phone ? (view.threadId ? 'Reply…' : 'Message…') : view.threadId ? `Reply to ${name}…` : `Message ${name}…`} aria-label={`Message ${name}`}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
                   onPaste={owner ? (e) => { const fs = e.clipboardData?.files; if (fs && fs.length) { e.preventDefault(); void att.add(fs); } } : undefined}
                   className="max-h-[200px] min-h-11 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-6 text-fg outline-none placeholder:text-muted focus-visible:outline-none" />
-                <TalkButton agent={name} threadId={view.threadId} disabled={!!pending} onClosed={(id) => void afterVoice(name, id)} />
+                <TalkButton agent={name} threadId={view.threadId} size="auto" disabled={!!pending} onClosed={(id) => void afterVoice(name, id)} />
                 {/* Dictate (Alex 2026-11-30): speak, the words go in the box above, not sent. Hidden without speech to text. */}
                 <DictateButton box={input} value={text} onChange={setText} disabled={!!pending} />
                 <button type="submit" disabled={!!pending || att.busy || (!text.trim() && !att.ready.length)} aria-label="Send"
