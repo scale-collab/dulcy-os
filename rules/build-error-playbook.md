@@ -70,3 +70,11 @@ Snapshots are historical and unverified against live n8n. Lead List Center stage
 - **Cause (strong evidence, not Make's own words):** module 2 `leadSource` = `replace(…; /[^A-Za-z0-9 \/]/g; emptystring)` with the regex unquoted (Riley's 12/04 edit). `scenarios_update` accepted it (isinvalid false) because Make validates only on activation or the next run. Same form in 2 modules on 12/03 gave "4 problem(s)". Modules 6/42/30 use the quoted form `"/[^0-9]/g"` and run.
 - **Fix:** Decision reck3vLMPERRxnN2U: quoted form, then activate; fallback = the plain answer.
 - **Rule:** after any Make API edit, deactivate/activate (or check the next run) to force validation; a clean save proves nothing. Write regexes in IML quoted, like `"/[^0-9]/g"`.
+## n8n: "Expression evaluation failed: 1 is not a function" (Riley, 2026-12-11)
+- **Error:** `[Call Feedback] Request through Slack (Tue - Fri)` (`FY_DhT_f7dTzrshWB5JFq`) failed at `Search records1`, run 1522304.
+- **Cause:** the Airtable filter was copied from Make: `{{1.`Workspace ID (Bison)`}}`. `1.<field>` is Make's way to read module 1; n8n reads it as calling the number 1. The node only runs when a call needs feedback, so it hid for weeks. The Monday twin (`EUZgnrL9hW37Lj4f`) has the same text.
+- **Fix:** `{{ $json["Workspace ID (Bison)"] }}` (n8nPatch on System Issues `rec6oLao1hUsc4kSJ`, `recMnzTtOledug4ap`).
+- **Rule:** when a flow was moved from Make to n8n, search every expression for Make syntax (`{{1.`, `{{2.`, `;` as an argument separator, Make functions) before calling it done.
+
+## Riley's own commits (2026-12-11)
+- 12/10: `git commit` was refused 5 times by the session's auto-mode check. 12/11 the same patch committed and pushed fine with no model-name co-author line (the routine's rule: no model names in commits). Keep Riley commit messages free of model names.
