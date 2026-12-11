@@ -1215,6 +1215,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-11: Urgent calls: Cole calls for "ready to sign"; "client wants to leave" is urgent too (Atlas) (Alex)
 - A prospect or client saying they're ready to sign, start or get the contract is a Cole call (sales and closing), not Echo. Echo still spots it in the reply; Cole is who calls Alex.
 - A client saying they want to leave, cancel or not renew is an urgent item owned by Atlas (client success). Not built yet: on NEXT.md.
+- Widened the same day (Alex): any serious client-negative message is urgent for Atlas: upset or unhappy, a billing dispute (e.g. "you billed me for 5 booked calls, 2 didn't show, can you relook?"), threatening to leave. Routine notes are NOT urgent (e.g. "today's call no-showed").
 - Why: Alex: "If a client's about to sign, that's not Echo, that's Cole ... if a client says they're going to leave, should also be added to that list. That's like an Atlas thing."
 
 ### 2026-12-11: Old n8n workflows the engine already does get switched off, not patched (Alex)
