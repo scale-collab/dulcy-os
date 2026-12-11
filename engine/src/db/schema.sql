@@ -2314,3 +2314,11 @@ CREATE TABLE IF NOT EXISTS agent_memory (
   superseded_by BIGINT NULL
 );
 CREATE INDEX IF NOT EXISTS agent_memory_recent ON agent_memory (agent, at DESC);
+
+-- Airtable step 4 (Alex 2026-12-11): the engine's bounce writer claims a new Emails row per conversation
+-- (workspace:campaign:lead:mailbox) before creating it, so two runs never make the same row twice.
+CREATE TABLE IF NOT EXISTS bounce_write_claims (
+  conversation_key TEXT PRIMARY KEY,
+  job_id           TEXT NOT NULL DEFAULT '',
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);

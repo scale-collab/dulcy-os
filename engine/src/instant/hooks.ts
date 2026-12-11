@@ -119,6 +119,15 @@ export function reconcileJobs(cfg: Config, teamId: number, reason: string): Trig
   return [{ kind: 'inbox.reconcile', recordId: `inbox-reconcile:${teamId}`, input: { teamId }, reason }];
 }
 
+/** Step 4: the bounce itself written to Emails by the engine (ENGINE_BOUNCE_WRITES=on), one job per bounce notice. */
+export function bounceWriteJobs(cfg: Config, b: any, reason: string): TriggerSpec[] {
+  if (!cfg.engineBounceWrites) return [];
+  const d = b?.data ?? {};
+  const key = str(d.reply?.id) || str(d.reply?.uuid) || [str(b?.event?.workspace_id), str(d.campaign?.id), str(d.lead?.id)].join(':');
+  const body = { event: { type: 'email_bounced', workspace_id: b?.event?.workspace_id ?? null, workspace_name: str(b?.event?.workspace_name) }, data: { lead: d.lead ?? null, campaign: d.campaign ?? null, reply: d.reply ?? null, sender_email: d.sender_email ?? null } };
+  return [{ kind: 'inbox.bounce_write', recordId: `bounce-write:${key}`, input: { body }, reason }];
+}
+
 /** The bounce check for the workspace a bounce came from (only that one; with BOUNCE_CHECK_WORKSPACES=all, by its team id). */
 export function bounceJobs(cfg: Config, teamId: number, name: string, reason: string): TriggerSpec[] {
   if (!bounceIsOn(cfg)) return [];
@@ -137,7 +146,7 @@ export function routeEvent(source: HookSource, body: any, headers: http.Incoming
     const type = str(b.event?.type ?? b.event_type ?? b.type).toLowerCase();
     const why = `EmailBison ${type} (${str(b.event?.workspace_name) || 'workspace ?'})`;
     if (['lead_replied', 'lead_interested', 'untracked_reply_received'].includes(type)) return { event: type, jobs: [...echoJobs(cfg, why), ...reconcileJobs(cfg, Number(b.event?.workspace_id) || 0, why)], kicks: [] };
-    if (type === 'email_bounced') return { event: type, jobs: bounceJobs(cfg, Number(b.event?.workspace_id) || 0, str(b.event?.workspace_name), why), kicks: [] };
+    if (type === 'email_bounced') return { event: type, jobs: [...bounceWriteJobs(cfg, b, why), ...bounceJobs(cfg, Number(b.event?.workspace_id) || 0, str(b.event?.workspace_name), why)], kicks: [] };
     if (type === 'manual_email_sent') return { event: type, jobs: seanIsOn(cfg) && cfg.seanFollowupsOn ? [{ kind: 'sean.followup', recordId: 'sean-followup', reason: why }] : [], kicks: [] };
     return { event: type || 'unknown', jobs: [], kicks: [], ignored: 'event not used' };
   }
