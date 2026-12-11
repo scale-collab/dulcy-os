@@ -2208,3 +2208,57 @@ CREATE TABLE IF NOT EXISTS at_mirror_files (
   seen_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS at_mirror_files_rec ON at_mirror_files (table_id, rec_id);
+
+-- Airtable → Postgres step 2, "agent area" (Alex 2026-12-11): Decisions, Activity Log, System Issues and Dulcy Reply
+-- Agent Events, row by row (same record IDs, fields by field ID). src/agentArea/. Used only for a table whose state is
+-- 'postgres' (set by `cli.js airtable-area move <table>`); until then every call still goes to Airtable.
+CREATE TABLE IF NOT EXISTS agent_area (
+  table_id      TEXT NOT NULL,
+  rec_id        TEXT NOT NULL,
+  fields        JSONB NOT NULL DEFAULT '{}',
+  created_time  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  modified_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  origin        TEXT NOT NULL DEFAULT 'pg',  -- pg (made here) | airtable (copied at the move) | pulled | late (written to Airtable after the move)
+  PRIMARY KEY (table_id, rec_id)
+);
+CREATE INDEX IF NOT EXISTS agent_area_mod ON agent_area (table_id, modified_at);
+CREATE INDEX IF NOT EXISTS agent_area_created ON agent_area (table_id, created_time);
+CREATE INDEX IF NOT EXISTS agent_area_dec_status ON agent_area ((fields->>'fldtrMYNj5kHZgtf2')) WHERE table_id = 'tbldkqPZFBxeEVqg3';
+CREATE INDEX IF NOT EXISTS agent_area_dec_emails ON agent_area ((fields->>'fldfFXcrX5ZoGbVkp')) WHERE table_id = 'tbldkqPZFBxeEVqg3';
+CREATE INDEX IF NOT EXISTS agent_area_act_when ON agent_area ((fields->>'fldZ6krYaZOeCmaxK')) WHERE table_id = 'tbl4DK6tEuy2ZEmbP';
+CREATE INDEX IF NOT EXISTS agent_area_act_agent ON agent_area ((fields->>'fldAOwjBYPCrHZmCS')) WHERE table_id = 'tbl4DK6tEuy2ZEmbP';
+CREATE INDEX IF NOT EXISTS agent_area_iss_status ON agent_area ((fields->>'fldM2brGop7OH65B7')) WHERE table_id = 'tblZvXQongRlV0vsl';
+CREATE INDEX IF NOT EXISTS agent_area_iss_sig ON agent_area ((fields->>'fld6vQo2PkK7Z2pVv')) WHERE table_id = 'tblZvXQongRlV0vsl';
+CREATE INDEX IF NOT EXISTS agent_area_evt_key ON agent_area ((fields->>'fldlKUsURw7f2bSRQ')) WHERE table_id = 'tblHznksXyc3DZAUu';
+
+-- One switch per table. state 'airtable' (default, also when there is no row) or 'postgres'.
+CREATE TABLE IF NOT EXISTS agent_area_tables (
+  table_id     TEXT PRIMARY KEY,
+  state        TEXT NOT NULL DEFAULT 'airtable',
+  moved_at     TIMESTAMPTZ,
+  copied       INT NOT NULL DEFAULT 0,
+  caught_up    INT NOT NULL DEFAULT 0,
+  late_rows    INT NOT NULL DEFAULT 0,
+  last_late_at TIMESTAMPTZ,
+  back_at      TIMESTAMPTZ,
+  note         TEXT NOT NULL DEFAULT '',
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Rows deleted in Postgres: never brought back from the Airtable copy.
+CREATE TABLE IF NOT EXISTS agent_area_gone (
+  table_id TEXT NOT NULL, rec_id TEXT NOT NULL, gone_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (table_id, rec_id)
+);
+-- Notes on a moved table's rows (HQ chat's add_note), in place of Airtable comments.
+CREATE TABLE IF NOT EXISTS agent_area_comments (
+  id TEXT PRIMARY KEY, table_id TEXT NOT NULL, rec_id TEXT NOT NULL, text TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Rate limit for the agent-area link (cloud agent sessions): calls per agent per hour.
+CREATE TABLE IF NOT EXISTS agent_area_calls (
+  agent TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_area_calls_at ON agent_area_calls (agent, at);
+-- Campaign plans can build their list from more than one source (Alex, 2026-12-11). 'discolike' (default, as before)
+-- or 'past_replies' (leads already in the client's EmailBison workspaces, from the Emails table). source_opts holds
+-- that source's settings: { workspaces: number[], statuses: string[], quiet_days: number, include_free: boolean }.
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_source TEXT NOT NULL DEFAULT 'discolike';
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS source_opts JSONB;

@@ -159,6 +159,8 @@ async function main() {
   try {
     await migrate(db);
     setUsageSink(aiUsageSink(db)); // AI spend: CLI-run Claude calls count too
+    // Agent area (step 2): CLI commands read and write a moved table in Postgres, like the engine.
+    { const { AreaStore, setAgentArea } = await import('./agentArea/store.js'); setAgentArea(new AreaStore(db)); }
     if (cmd === 'portal-code-test') {
       const { sendTestEmail } = await import('./hq/portalVerify.js');
       const r = await sendTestEmail(cfg, String(args[0] ?? ''));
@@ -198,6 +200,38 @@ async function main() {
         const fs = await (await import('./airtable/mirrorFiles.js')).filesStatus(db);
         console.log(`Files: ${fs.saved} of ${fs.total} on the server (${fs.savedMb} MB), ${fs.queued} downloading next (40 every 2 min), ${fs.waiting} waiting for their table's next full read, ${fs.failed} failed${fs.tooBig ? `, ${fs.tooBig} too big` : ''}. Copy is ${cfg.airtableMirrorOn && cfg.airtableMirrorFilesOn ? 'on' : 'off'}.`);
         for (const e of fs.errors) console.log(`    ${e.n} x ${e.error}`);
+      }
+    } else if (cmd === 'airtable-area') {
+      // Airtable → Postgres step 2, "agent area" (Alex 2026-12-11): Decisions, Activity Log, System Issues, Reply Agent
+      // Events. status | check <table> (read-only compare) | move <table> | back <table>. Tables: decisions, activity,
+      // issues, events. Nothing moves until `move` is run (src/agentArea/move.ts).
+      const mv = await import('./agentArea/move.js');
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      const raw = () => {
+        if (!cfg.airtableApiKey) throw new Error('AIRTABLE_API_KEY is not set on this server');
+        return createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl, route: false });
+      };
+      const sub = args[0] ?? 'status'; const which = String(args[1] ?? '');
+      if (sub === 'check') {
+        const r = await mv.checkTable(db, raw(), which);
+        for (const l of r.lines) {
+          const same = !l.onlyAirtable.length && !l.onlyPostgres.length && l.orderSame !== false;
+          console.log(`${same ? 'SAME' : 'DIFF'}  Airtable ${String(l.airtable).padStart(4)}  Postgres ${String(l.postgres).padStart(4)}  ${l.formula}${l.orderSame === false ? '  (order differs)' : ''}`);
+          if (l.onlyAirtable.length) console.log(`      only in Airtable: ${l.onlyAirtable.join(' ')}`);
+          if (l.onlyPostgres.length) console.log(`      only in Postgres: ${l.onlyPostgres.join(' ')}`);
+        }
+        console.log(r.message);
+        if (!r.ok) process.exitCode = 1;
+      } else if (sub === 'move' || sub === 'back') {
+        const o = { log: (x: string) => console.log(x), writersSwitched: args.includes('--writers-switched') };
+        const r = sub === 'move' ? await mv.moveTable(db, raw(), which, o) : await mv.moveBack(db, raw(), which, o);
+        console.log(r.message);
+        if ('created' in r && r.created?.length) for (const c of r.created) console.log(`  ${c.from} is now ${c.to} in Airtable`);
+        if (!r.ok) process.exitCode = 1;
+      } else {
+        for (const l of await mv.areaStatus(db)) {
+          console.log(`${l.name.padEnd(26)} ${l.state === 'postgres' ? `POSTGRES since ${l.movedAt}` : 'Airtable'}  ${l.rows} rows in Postgres${l.madeHere ? ` (${l.madeHere} made there)` : ''}, Airtable copy ${l.airtableCopyRows}${l.late ? `, ${l.late} still written to Airtable after the move (last ${l.lastLate})` : ''}`);
+        }
       }
     } else if (cmd === 'sheets-share-commenter') {
       // Alex 2026-12-04: every engine sheet is "anyone with the link can comment". New sheets get it on
@@ -727,7 +761,10 @@ async function main() {
       const p = (await db.query(`SELECT id, state, lead_list_rec, copy_state, copy_round FROM campaign_plans WHERE id=$1`, [id])).rows[0];
       if (!p) throw new Error(`plan ${id} not found`);
       const said: string[] = [];
-      if (p.state === 'stuck' && p.lead_list_rec) {
+      // A past-replies plan stuck before approval 1 (2026-12-11): the import runs again (never DiscoLike).
+      const imported = await (await import('./agents/campaignPlan.js')).continueImport(db, cfg, id);
+      if (imported) said.push(imported);
+      else if (p.state === 'stuck' && p.lead_list_rec) {
         const last = (await db.query(`SELECT j.kind, j.status FROM airtable_jobs a JOIN jobs j ON j.id=a.job_id WHERE a.record_id=$1 ORDER BY j.id DESC LIMIT 1`, [p.lead_list_rec])).rows[0];
         const { planStateAfter, continueFailedQa } = await import('./agents/campaignPlan.js');
         // A plan stuck on a failed QA (2026-11-30): Run Automated QA is pressed again on the Lead List (Engine Action).
