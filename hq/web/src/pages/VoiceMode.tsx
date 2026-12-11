@@ -114,7 +114,7 @@ export function prepareGreeting(agent: string) {
 
 /** The Talk button. `onClosed` gets the chat the voice turns went into (to reload it). */
 export function TalkButton({ agent, threadId, onClosed, size = 'md', className, disabled }: {
-  agent: string; threadId: number | null; onClosed?: (threadId: number | null) => void; size?: 'md' | 'sm'; className?: string; disabled?: boolean;
+  agent: string; threadId: number | null; onClosed?: (threadId: number | null) => void; size?: 'md' | 'sm' | 'auto'; className?: string; disabled?: boolean;
 }) {
   const closed = useRef(onClosed); closed.current = onClosed;
   useEffect(() => { if (!disabled) prepareGreeting(agent); }, [agent, disabled]); // voice off: the server says so, nothing is made
@@ -124,10 +124,10 @@ export function TalkButton({ agent, threadId, onClosed, size = 'md', className, 
     <>
       <button type="button" onClick={open} disabled={disabled} aria-label={`Talk to ${agent}`} title={`Talk to ${agent} by voice`}
         className={cx('inline-flex shrink-0 items-center justify-center gap-2 rounded-xl font-semibold text-white shadow-card transition active:scale-95 disabled:opacity-40',
-          size === 'md' ? 'h-11 px-4 text-sm' : 'h-11 w-11 sm:w-auto sm:px-3 text-xs', className)}
+          size === 'md' ? 'h-11 px-4 text-sm' : size === 'auto' ? 'h-11 w-11 text-sm sm:w-auto sm:px-4' : 'h-11 w-11 sm:w-auto sm:px-3 text-xs', className)}
         style={{ background: AGENT_COLOR[agent] ?? 'var(--accent)' }}>
-        <Icon name="waves" size={size === 'md' ? 17 : 16} strokeWidth={2.2} />
-        <span className={size === 'sm' ? 'hidden sm:inline' : ''}>Talk</span>
+        <Icon name="waves" size={size === 'sm' ? 16 : 17} strokeWidth={2.2} />
+        <span className={size === 'md' ? '' : 'hidden sm:inline'}>Talk</span>
       </button>
     </>
   );

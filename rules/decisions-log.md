@@ -705,3 +705,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: Agents read a per-agent rules digest instead of all of RULES.md (66–79% smaller for Echo, Scribe, Atlas, chat); HQ chat now sees the newest rules, not the oldest 60k. Company files (Alex's voice, business context, pricing) are now mounted on the server. Kept the 1-hour cache (Alex: he steps away ~5 min). Dropped "Scribe writer and reviewer share the playbook cache": their different answer formats break cache sharing anyway. Why: Alex's spending review.
 
 - 2026-12-11: HQ chat only lets go of the bottom when Alex scrolls (wheel, touch, keys, scrollbar). Why: Cole's chat kept opening part-way up with "New messages" because its cards moved the page.
+- 2026-12-11: Phone chat box is compact: Talk is icon only, placeholder "Reply…", tighter buttons. Why: Alex wanted more room at the bottom on a phone.
