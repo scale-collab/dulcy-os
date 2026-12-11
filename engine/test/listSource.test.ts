@@ -42,6 +42,11 @@ test('listSourceFrom: DiscoLike unless the brief asks for leads already in Email
   assert.deepEqual(listSourceFrom(BRIEF), { list_source: 'past_replies', source_opts: { workspaces: [65, 66], statuses: INTERESTED_STATUSES, quiet_days: 45 } });
   assert.deepEqual(listSourceFrom('past interested leads, all stages, quiet 45+ days, workspaces 65+66').source_opts?.workspaces, [65, 66]);
   assert.equal(listSourceFrom('past interested leads, quiet for 60 days').source_opts?.quiet_days, 60);
+  // The Twenty West revive brief (2026-12-11): every workspace named, and "45+ days ago" / "replied in the last 45 days" = 45.
+  const tw = listSourceFrom("Workspace 66 (Twenty West Media (Internal)). List = Twenty West's OWN past replies from the Emails table, workspaces 65 + 66: lead added 45+ days ago. Exclude: anyone who replied in the last 45 days.");
+  assert.deepEqual(tw.source_opts?.workspaces, [65, 66]);
+  assert.equal(tw.source_opts?.quiet_days, 45);
+  assert.equal(listSourceFrom('past interested leads, exclude anyone who replied in the past 60 days').source_opts?.quiet_days, 60);
   assert.equal(listSourceFrom('revive the old thread').source_opts?.quiet_days, DEFAULT_QUIET_DAYS, 'no number = the default');
   assert.deepEqual(listSourceFrom('revive the old thread').source_opts?.workspaces, [], "no workspace = the client's own");
   assert.deepEqual(listSourceFrom('people who replied before, workspaces 12, 14 and 15').source_opts?.workspaces, [12, 14, 15]);
