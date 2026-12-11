@@ -3,7 +3,7 @@
 // An addition next to the HQ in-app voice call (voice.ts), which stays exactly as it is.
 //
 // What calls (each type can be switched off in HQ; urgentQueue.ts has the list):
-//   ready_to_sign   Echo reads a reply that says they're ready to sign / start / onboard / "send the contract"
+//   ready_to_sign   (Cole calls) Echo reads a reply that says they're ready to sign / start / onboard / "send the contract"
 //                   (sean.ts hands it over with queueUrgent; conservative: urgentQueue.readyToSign)
 //   meeting_today   a meeting booked for later today (calendar.book, or an Emails row with Meeting Booked At)
 //   campaign_alert  a campaign auto-paused for bounces (bounce.check) or a launch refused (campaign.launch)

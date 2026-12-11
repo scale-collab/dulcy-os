@@ -1,5 +1,11 @@
 # Where we are (update this at the end of every session)
 
+## NEXT (Alex 2026-12-11): agents that work like real employees
+1. Step 1 building now: no small lookup cap for any agent, search inside every n8n workflow, Make connected to HQ read-only (Alex adds MAKE_API_TOKEN on the server).
+2. Step 2: one brain per agent. The daily repair run and chat Riley share one memory (Alex: "if I ask Riley what did you fix the other day, it should know"). Every HQ agent runs on the same full setup as Claude Code, knows who it reports to and who it talks to.
+3. Urgent item: client says they want to leave / cancel / not renew → Atlas calls Alex (detection source to pick: client Slack channels, client emails, Close notes).
+4. Ada comes to Alex first, not only in the morning brief: texts when something needs him (time-sensitive card waiting, a client problem, something stuck), quiet hours and a daily cap, no overlap with the agents' own urgent calls. Alex: otherwise "I just go straight to Atlas ... then what's the point of Ada?" Not urgent; after steps 1-2.
+
 ## Airtable → Postgres, step 1 (Alex 2026-12-10: "Yes start it")
 - **Live and checked (Alex, 2026-12-10 23:42):** 57 tables, 93,645 rows, all read in full, secrets not copied. Disk 87% used, 4.8 GB free.
 - **Attachments done (Alex's check, 2026-12-11 00:42 UTC):** 551 of 551 files on the server (202 MB), 0 failed. 57 tables, 93,698 rows. Onboarding's 2FA yes/no question copied.
