@@ -191,6 +191,9 @@ export async function engineSql(db: Db, who: Who, input: { query?: unknown; limi
 // ---------- n8n (GET only) ----------
 let n8nFetch: typeof fetch | undefined;
 export function _setChatN8nFetch(f: typeof fetch | undefined): void { n8nFetch = f; }
+/** An n8n workflow id as n8n writes it: letters, digits, '-' and '_' (ids like cZtV7nPH2rZhwpDWgR_ak; stripping '_'/'-' made Riley's reads 404, 2026-12-11). Pure. */
+export const n8nId = (v: unknown) => String(v ?? '').replace(/[^A-Za-z0-9_-]/g, '');
+
 async function n8nGet(cfg: Pick<Config, 'n8nApiKey' | 'n8nBaseUrl'>, path: string): Promise<any> {
   if (!cfg.n8nApiKey) throw new Error('n8n is not connected on this server (N8N_API_KEY)');
   const r = await (n8nFetch ?? fetch)(`${cfg.n8nBaseUrl.replace(/\/+$/, '')}/api/v1${path}`, { method: 'GET', headers: { 'X-N8N-API-KEY': cfg.n8nApiKey, accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
@@ -213,7 +216,7 @@ export async function n8nExecutions(cfg: Pick<Config, 'n8nApiKey' | 'n8nBaseUrl'
   }
   const status = ['error', 'success', 'waiting', 'running', 'canceled'].includes(String(input.status)) ? String(input.status) : 'error';
   const limit = Math.min(50, Math.max(1, Number(input.limit) || 20));
-  const wf = input.workflow_id ? `&workflowId=${encodeURIComponent(String(input.workflow_id).replace(/[^A-Za-z0-9]/g, ''))}` : '';
+  const wf = input.workflow_id ? `&workflowId=${encodeURIComponent(n8nId(input.workflow_id))}` : '';
   const r = await n8nGet(cfg, `/executions?status=${status}&limit=${limit}${wf}`);
   const rows = (Array.isArray(r?.data) ? r.data : []).map((e: any) => ({ id: String(e.id), workflow_id: e.workflowId, workflow: e.workflowData?.name ?? null, status: e.status ?? status, started: e.startedAt, stopped: e.stoppedAt, mode: e.mode }));
   return { source: 'n8n executions', note: `${rows.length} ${status} executions`, data: scrubDeep(rows) };
@@ -221,7 +224,7 @@ export async function n8nExecutions(cfg: Pick<Config, 'n8nApiKey' | 'n8nBaseUrl'
 
 export async function n8nWorkflows(cfg: Pick<Config, 'n8nApiKey' | 'n8nBaseUrl'>, input: { search?: unknown; workflow_id?: unknown }) {
   if (input.workflow_id) {
-    const w = await n8nGet(cfg, `/workflows/${encodeURIComponent(String(input.workflow_id).replace(/[^A-Za-z0-9]/g, ''))}`);
+    const w = await n8nGet(cfg, `/workflows/${encodeURIComponent(n8nId(input.workflow_id))}`);
     return {
       source: 'n8n workflows', note: `workflow ${w?.name ?? input.workflow_id}`,
       data: scrubDeep({ id: w?.id, name: w?.name, active: w?.active, updated: w?.updatedAt, nodes: (w?.nodes ?? []).slice(0, 60).map((n: any) => ({ name: n.name, type: n.type, disabled: n.disabled === true })) }),
