@@ -17,7 +17,8 @@ import { createAirtableClient } from '../providers/airtable.js';
 import { createFrameio, type FrameItem } from '../providers/frameio.js';
 import { createOpenAIClient } from '../providers/openai.js';
 import { createSheetsClient } from '../providers/google.js';
-import { renderStoryImage, saveStoryImage, storyImageUrl } from './storyImage.js';
+import { renderStoryImage, saveStoryImage, storyImageUrl, type CropBox } from './storyImage.js';
+import { ALEX_REFERENCE_PHOTO, checkImage, parsePhotoCheck, photoAllowed, photoCheckPrompt, savedCheck, saveCheck, type PhotoCheck } from './storyPhotoCheck.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache } from './content.js';
 import { FRAME_PROJECT } from './contentJobs.js';
@@ -43,21 +44,42 @@ export function storyWeek(date: string): { start: string; end: string } {
 }
 
 /**
- * The writer's prompt: the n8n prompt with Alex's 2026-12-10 rules (numbers only from the source; the CTA offers
- * only `asset`, a real thing; text-only prompts, as stories are posted automatically and stickers cannot be). Pure.
+ * The SOP's story type for each day ("When and what type of story sequences to post", Alex 2026-12-11): Mon
+ * Credibility, Tue Value + one lifestyle frame, Wed Educational, Thu Mix, Fri none, Sat Credibility + CTA, Sun
+ * Educational + talking head. Keyed by weekday (0 = Sunday).
  */
-export function storyPrompt(o: { count: number; mode: string; framework: string; title: string; brief: string; source: string; asset: string; fix?: string[] }): string {
+export const DAY_TYPES: Readonly<Record<number, { type: string; how: string }>> = {
+  1: { type: 'Credibility', how: 'Show why people should trust Alexander: what he has done, built, seen or learned (only what the source says).' },
+  2: { type: 'Value + lifestyle', how: 'Give one practical takeaway people can use today. One middle frame is a lifestyle moment from his life (role Personal / BTS).' },
+  3: { type: 'Educational', how: 'Teach one clear idea, step by step, in plain words.' },
+  4: { type: 'Mix', how: 'Mix a value frame, a personal frame and a credibility frame around one idea.' },
+  6: { type: 'Credibility + CTA', how: 'Show credibility, then end with a clear call to action for the asset.' },
+  0: { type: 'Educational + talking head', how: 'Teach one clear idea. Frame 2 is a short line Alexander says to camera (role Personal / BTS, starts with "Talking head:").' },
+};
+/** The day type of a story date (YYYY-MM-DD). Pure. */
+export const dayType = (date: string) => DAY_TYPES[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? DAY_TYPES[3];
+
+/**
+ * The writer's prompt: the n8n prompt with Alex's rules (2026-12-10: numbers only from the source; the CTA offers
+ * only `asset`, a real thing. 2026-12-11: each day follows its SOP type, not the video's topic; the video is
+ * material; frame 1 is a poll question; no repeat of the days before). Pure.
+ */
+export function storyPrompt(o: { count: number; mode: string; framework: string; title: string; brief: string; source: string; asset: string; fix?: string[]; date?: string; recent?: string[] }): string {
+  const day = dayType(o.date ?? '2026-12-16');
   return [
     'Create an Instagram Story sequence for Alexander Woung. Return strict JSON only.',
     `Use ${o.count} frames. Mode: ${o.mode}. Framework: ${o.framework}.`,
-    'Follow these rules: first frame is a strong hook; keep every frame to 1-2 short sentences or at most 3 bullets; avoid AI-sounding hype; do not hard sell unless mode is Promotional; end with a natural reply or DM call to action.',
+    `TODAY'S STORY TYPE: ${day.type}. ${day.how}`,
+    'The sequence does NOT have to be about the video below: the video is material to draw ideas, lessons and facts from. Write what fits today\'s story type for business owners who want more sales calls.',
+    ...(o.recent?.length ? [`The stories of the days before were about: ${o.recent.join(' | ')}. Pick a different angle and topic.`] : []),
+    'FRAME 1 is a poll: a simple question with two short answers people reply with (example: "Quick poll: do you write your own cold emails? Reply YES or NO"). Role "Hook / Poll", interactive element "Question".',
+    'Follow these rules: keep every frame to 1-2 short sentences or at most 3 bullets; avoid AI-sounding hype; do not hard sell unless mode is Promotional; end with a natural reply or DM call to action.',
     'TRUTH RULE: use only facts, numbers, results, examples and stories that are in the source material below. Never invent a number, percentage, result, client, timeframe, price, guarantee or offer (no "$0", "pay nothing", "17 meetings" unless the source says it). If the source has no number for a point, make the point without a number.',
     `CALL TO ACTION: the only thing you may offer is this real asset: ${o.asset}. Never offer a checklist, template, guide, audit, call or anything else that does not exist. Example: "Full breakdown in the video: link in bio" or "Reply VIDEO and I'll send it".`,
-    'Use a coherent arc selected from Results-Angle-Process-Identity-Response, problem-agitation, lesson-proof-CTA, or lifestyle-authority.',
-    'Output shape: {"sequenceTitle":"...","frames":[{"frameNumber":1,"role":"Hook / Poll","copy":"...","interactiveElement":"Question","cta":"..."}]}',
+    'Output shape: {"sequenceTitle":"a short topic name","frames":[{"frameNumber":1,"role":"Hook / Poll","copy":"...","interactiveElement":"Question","cta":"..."}]}',
     'Allowed roles: Hook / Poll, Context, Proof, Value, Process, Identity, CTA, Personal / BTS. Allowed interactive elements: None, Question, DM Prompt (written in the copy as text: stickers like polls, quizzes and links cannot be added).',
     ...(o.fix?.length ? [`Your last draft used numbers that are not in the source: ${o.fix.join(', ')}. Write it again without them.`] : []),
-    `Topic: ${o.title}`,
+    `Video: ${o.title}`,
     `Optional brief: ${o.brief}`,
     `Source material: ${o.source.slice(0, 12000)}`,
   ].join('\n');
@@ -213,6 +235,35 @@ export async function pickPhotos(count: number, ordered: Photo[], sigOf: (p: Pho
   return chosen.map((c) => c.p);
 }
 
+/** A date plus `n` days (YYYY-MM-DD). Pure. */
+export const addDays = (ymd: string, n: number) => { const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+/**
+ * Sienna's pick (2026-12-11): `count` photos in order, each looked at (`checkOf`, saved per photo) and kept only if
+ * `allowed`; never a look-alike of a photo used nearby (`avoid`); of two angles of the same moment she keeps the
+ * better one (the check's quality). At most `maxChecks` photos are looked at.
+ */
+export async function pickChecked(count: number, ordered: Photo[], sigOf: (p: Photo) => Promise<Sig | null>, checkOf: (p: Photo) => Promise<PhotoCheck | null>,
+  allowed: (c: PhotoCheck | null) => boolean, avoid: Sig[] = [], maxChecks = 60): Promise<{ p: Photo; crop: CropBox | null }[]> {
+  if (ordered.length < count) throw new PermanentError(`Only ${ordered.length} approved photos are in Frame.io "Clips We Can Use" (${count} needed). Add photos, then press Write again.`);
+  const chosen: { p: Photo; sig: Sig | null; crop: CropBox | null; q: number }[] = [];
+  let checks = 0;
+  for (const p of ordered) {
+    if (chosen.length >= count || checks >= maxChecks) break;
+    checks++;
+    const sig = await sigOf(p);
+    if (sig && avoid.some((a) => lookAlike(a, sig))) continue;
+    const c = await checkOf(p);
+    if (!allowed(c)) continue;
+    const q = c?.quality ?? 5;
+    const twin = sig ? chosen.findIndex((x) => x.sig && lookAlike(x.sig, sig)) : -1;
+    if (twin >= 0) { if (q > chosen[twin].q) chosen[twin] = { p, sig, crop: c?.crop ?? null, q }; continue; }
+    chosen.push({ p, sig, crop: c?.crop ?? null, q });
+  }
+  if (chosen.length < count) throw new PermanentError(`Sienna found only ${chosen.length} usable photos (${count} needed) in the ${checks} she looked at. Add photos to Frame.io "Clips We Can Use", then press Write again.`);
+  return chosen.map(({ p, crop }) => ({ p, crop }));
+}
+
 /** Frame i gets photo i, at 9:00 + 2i hours New York time, odd frames at :30 (n8n's times). Pure. */
 export function assignFrames(frames: StoryPlanFrame[], photos: Photo[], date: string) {
   return frames.map((frame, i) => ({
@@ -303,9 +354,13 @@ export const contentStoryStage: Stage = async (ctx) => {
     const count = Math.max(4, Math.min(6, Number.isFinite(want) ? want : 5));
     const date = s(f[SQ.date]).slice(0, 10) || new Date().toISOString().slice(0, 10);
     storyWeek(date);
+    // The two days before: their topics, so three days in a row are never about the same thing (Alex 2026-12-11).
+    const before = [addDays(date, -1), addDays(date, -2)];
+    const recent = (await at.list(STORY_SEQ, 'TRUE()', [SQ.name, SQ.notes, SQ.date, SQ.status], 2000))
+      .filter((r) => r.id !== seqId && before.includes(s(r.fields[SQ.date]).slice(0, 10)) && s(r.fields[SQ.status]) !== 'Failed').map((r) => s(r.fields[SQ.notes]).match(/Topic: "([^"]+)"/)?.[1] || s(r.fields[SQ.name])).filter(Boolean).slice(0, 4);
     const write = async (callKey: string, fix?: string[]) => parseStoryPlan(await ctx.paid({
       callKey, provider: 'openai', units: 1,
-      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset, fix }), text: { format: { type: 'json_object' } } }, 300_000),
+      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset, fix, date, recent }), text: { format: { type: 'json_object' } } }, 300_000),
       dryRunResult: () => ({}),
     }), count, title);
     // Numbers only from the video: one rewrite, then it stops for Alex (2026-12-10).
@@ -322,11 +377,16 @@ export const contentStoryStage: Stage = async (ctx) => {
     };
     await walk(STORY_LIBRARY, 0);
     const photos = storyPhotos(items);
-    // When each photo was last in a story (all time), so the least used go first.
+    // When each photo was last in a story (all time), so the least used go first, and the photos stories within
+    // 4 weeks of this date use (Alex 2026-12-11: ~30 photos a week, so no photo again within about a month).
     const lastUsed = new Map<string, string>();
-    for (const r of await at.list(STORY_FRAMES, 'TRUE()', [FR.photo, FR.at], 10000)) {
+    const nearKeys = new Set<string>();
+    for (const r of await at.list(STORY_FRAMES, 'TRUE()', [FR.photo, FR.at, FR.status, FR.sequence], 10000)) {
       const k = photoKey(s(r.fields[FR.photo])); const when = s(r.fields[FR.at]) || '0';
-      if (k && when > (lastUsed.get(k) ?? '')) lastUsed.set(k, when);
+      if (!k) continue;
+      if (when > (lastUsed.get(k) ?? '')) lastUsed.set(k, when);
+      // A frame that was replaced (Needs Changes) or belongs to this sequence's old draft does not hold its photo.
+      if (s(r.fields[FR.status]) !== 'Needs Changes' && s(r.fields[FR.sequence]) !== seqId && when.length >= 10) nearKeys.add(`${k}|${when.slice(0, 10)}`);
     }
     const bytesOf = new Map<string, Uint8Array | null>();
     const photoBytes = async (p: Photo): Promise<Uint8Array | null> => {
@@ -342,9 +402,65 @@ export const contentStoryStage: Stage = async (ctx) => {
       bytesOf.set(p.id, b);
       return b;
     };
-    const sigOf = async (p: Photo): Promise<Sig | null> => { const b = await photoBytes(p); try { return b ? await photoSig(b) : null; } catch { return null; } };
-    const picked = await pickPhotos(plan.frames.length, photoOrder(photos, lastUsed, seqId), sigOf);
-    const frames = assignFrames(plan.frames, picked, date);
+    const sigOf = async (p: Photo): Promise<Sig | null> => {
+      const saved = (await ctx.db.query(`SELECT sig FROM story_photo_checks WHERE photo_id=$1`, [p.id])).rows[0]?.sig;
+      if (saved?.bits) return saved as Sig;
+      const b = await photoBytes(p);
+      try { const sig = b ? await photoSig(b) : null; if (sig) await saveCheck(ctx.db, p.id, null, sig); return sig; } catch { return null; }
+    };
+    // Sienna's look at a photo (once per photo, saved): Alex in it, strangers, trading screenshot, the part to show.
+    let refImage: string | null | undefined;
+    const checkOf = async (p: Photo): Promise<PhotoCheck | null> => {
+      const saved = await savedCheck(ctx.db, p.id);
+      if (saved || !ai.configured) return saved;
+      if (refImage === undefined) { const rb = await photoBytes({ id: ALEX_REFERENCE_PHOTO, name: 'reference', url: '', updated: '' }); refImage = rb ? await checkImage(rb).catch(() => null) : null; }
+      const b = await photoBytes(p);
+      if (!b || !refImage) return null;
+      try {
+        const c = parsePhotoCheck(await ctx.paid({
+          callKey: `photo-check-${p.id}`, provider: 'openai', units: 1,
+          run: async () => ai.responses({ model: STORY_MODEL, reasoning: { effort: 'low' }, input: [{ role: 'user', content: [{ type: 'input_text', text: photoCheckPrompt() }, { type: 'input_image', image_url: refImage }, { type: 'input_image', image_url: await checkImage(b) }] }], text: { format: { type: 'json_object' } } }, 180_000),
+          dryRunResult: () => ({}),
+        }));
+        if (c) await saveCheck(ctx.db, p.id, c, null);
+        return c;
+      } catch { return null; }
+    };
+    const topic = `${title} ${plan.sequenceTitle} ${s(f[SQ.brief])}`;
+    if (photos.length < plan.frames.length) throw new PermanentError(`Only ${photos.length} approved photos are in Frame.io "Clips We Can Use" (${plan.frames.length} needed). Add photos, then press Write again.`);
+    // One sequence picks at a time (a lock), and claims its photos, so stories written together never share one.
+    const lock = await ctx.db.connect();
+    let picked: { p: Photo; crop: CropBox | null }[] = [];
+    let windowDays = 28;
+    try {
+      await lock.query('SELECT pg_advisory_lock(771202)');
+      const claims = (await lock.query(`SELECT photo_id, to_char(story_date,'YYYY-MM-DD') AS d FROM story_photo_claims WHERE seq_id<>$1 AND story_date BETWEEN $2::date - 28 AND $2::date + 28`, [seqId, date])).rows;
+      const usedWithin = (days: number) => {
+        const out = new Set<string>();
+        const near = (d: string) => Math.abs(Date.parse(`${d}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) <= days * 86_400_000;
+        for (const x of nearKeys) { const [k, d] = x.split('|'); if (near(d)) out.add(k); }
+        for (const c of claims) if (near(c.d)) out.add(c.photo_id);
+        return out;
+      };
+      // ~4 weeks; if the library ever runs short, 3 weeks, then 2 (never the same week).
+      for (const days of [28, 21, 14]) {
+        windowDays = days;
+        const used = usedWithin(days);
+        const free = photos.filter((p) => !used.has(p.id));
+        if (free.length < plan.frames.length) continue;
+        const usedSigs = (await Promise.all([...used].slice(0, 200).map(async (id) => (await ctx.db.query(`SELECT sig FROM story_photo_checks WHERE photo_id=$1`, [id])).rows[0]?.sig as Sig | undefined))).filter((x): x is Sig => !!x?.bits);
+        picked = await pickChecked(plan.frames.length, photoOrder(free, lastUsed, seqId), sigOf, checkOf, (c) => photoAllowed(c, topic), usedSigs);
+        break;
+      }
+      if (!picked.length) throw new PermanentError(`Not enough photos in Frame.io "Clips We Can Use" that were not used in the last 2 weeks (${plan.frames.length} needed). Add photos, then press Write again.`);
+      await lock.query(`DELETE FROM story_photo_claims WHERE seq_id=$1`, [seqId]);
+      for (const x of picked) await lock.query(`INSERT INTO story_photo_claims (photo_id, seq_id, story_date) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [x.p.id, seqId, date]);
+    } finally {
+      await lock.query('SELECT pg_advisory_unlock(771202)').catch(() => {});
+      lock.release();
+    }
+    const frames = assignFrames(plan.frames, picked.map((x) => x.p), date);
+    const cropOf = new Map(picked.map((x) => [x.p.id, x.crop]));
     // A second attempt starts clean: frames a failed first attempt made are unlinked, never shown twice.
     if (ctx.job.attempts > 1) await at.update(STORY_SEQ, seqId, { [SQ.frameLinks]: [] });
     let rendered = 0;
@@ -357,13 +473,13 @@ export const contentStoryStage: Stage = async (ctx) => {
       try {
         const b = await photoBytes(x.photo);
         if (b && /^rec[A-Za-z0-9]{14}$/.test(String(frameId))) {
-          await saveStoryImage(ctx.db, String(frameId), await renderStoryImage(b, x.copy, x.cta));
+          await saveStoryImage(ctx.db, String(frameId), await renderStoryImage(b, x.copy, x.cta, cropOf.get(x.photo.id)));
           await at.update(STORY_FRAMES, String(frameId), { [FR.image]: storyImageUrl(ctx.cfg, String(frameId), String(Date.now())) });
           rendered++;
         }
       } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written from the video (numbers checked against it). ${assetNote} Photos: least used first from "Clips We Can Use", no look-alike shots. Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v2 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {

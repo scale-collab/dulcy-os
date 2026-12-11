@@ -3035,3 +3035,11 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - If it still hasn't checked something, it says "I haven't checked X yet" first.
 - Josh's chats, voice and phone calls stay on the faster, cheaper setup. Settings: `HQ_CHAT_OWNER_MODEL`, `HQ_CHAT_OWNER_MAX_ROUNDS` (default 12).
 - Cost: each of your messages costs more than before (stronger model, more look-ups).
+
+## Stories v2: your text style, smarter photos, SOP day types (2026-12-11)
+- **Look:** white words with a black outline. A photo that isn't a tall shot is shown whole, with a soft blurred fill above and below; the words sit in the free space.
+- **Sienna looks at each photo once** (an AI check, saved): is Alex in it, is a stranger's face showing, is it a trading screenshot, which part to show. She crops to Alex when he's with family or the others fill the photo, crops strangers out, and skips a photo whose main subject is someone else. Of two angles of the same moment she keeps the better one. Reference face: a solo selfie in "Clips We Can Use" (`ALEX_REFERENCE_PHOTO`).
+- **No reuse:** a photo (or a look-alike) used by any story within 4 weeks is skipped (3, then 2 weeks only if the library ever runs short). Sequences written at the same time take turns and claim their photos, so two never get the same one.
+- **Trading screenshots** are only used when the topic is money or finance.
+- **Day types:** Mon Credibility, Tue Value + lifestyle, Wed Educational, Thu Mix, Sat Credibility + CTA, Sun Educational + talking head. The video is material, not the topic; the writer is told what the two days before were about. Frame 1 is a poll question people reply to.
+- **Catch-up:** drafts from the older writer (notes not starting "Written v2") are written again automatically, 3 every 5 minutes, if not approved.

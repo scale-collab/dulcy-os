@@ -2138,6 +2138,26 @@ CREATE TABLE IF NOT EXISTS story_guides (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Sienna's look at each story photo (2026-12-11): the AI check (Alex in it, strangers, trading screenshot, crop)
+-- and the look-alike signature, kept so a photo is checked once.
+CREATE TABLE IF NOT EXISTS story_photo_checks (
+  photo_id    TEXT PRIMARY KEY,
+  result      JSONB,
+  sig         JSONB,
+  checked_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Which story uses which photo on which day (2026-12-11: no photo again within about 4 weeks). Written under a lock
+-- while a sequence picks its photos, so sequences written at the same time never take the same photo.
+CREATE TABLE IF NOT EXISTS story_photo_claims (
+  photo_id    TEXT NOT NULL,
+  seq_id      TEXT NOT NULL,
+  story_date  DATE NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (photo_id, seq_id)
+);
+CREATE INDEX IF NOT EXISTS story_photo_claims_date ON story_photo_claims (story_date);
+
 -- Instagram story posts (2026-12-10): one row per Story Frames row the engine posted (or tried to); the claim that
 -- keeps a frame from being posted twice.
 CREATE TABLE IF NOT EXISTS story_posts (

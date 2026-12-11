@@ -13,6 +13,7 @@ import { createFrameio } from '../providers/frameio.js';
 import { FR, SQ, STORY_FRAMES, STORY_SEQ } from './contentStories.js';
 import { photoKey } from './contentStoryJob.js';
 import { renderStoryImage, saveStoryImage, storyImageUrl } from './storyImage.js';
+import { savedCheck } from './storyPhotoCheck.js';
 import { _resetContentCache } from './content.js';
 import { openSecret, sealSecret } from '../instant/secrets.js';
 
@@ -77,7 +78,7 @@ export async function postDueStories(db: Db, cfg: Pick<Config, 'enginePublicUrl'
     try {
       // The finished image from the frame's current words and photo; the saved one if the photo cannot be read.
       const bytes = await d.photo(s(r.fields[FR.photo])).catch(() => null);
-      if (bytes) await saveStoryImage(db, id, await renderStoryImage(bytes, s(r.fields[FR.copy]), s(r.fields[FR.cta])));
+      if (bytes) await saveStoryImage(db, id, await renderStoryImage(bytes, s(r.fields[FR.copy]), s(r.fields[FR.cta]), (await savedCheck(db, photoKey(s(r.fields[FR.photo]))).catch(() => null))?.crop));
       else if (!(await db.query(`SELECT 1 FROM story_images WHERE frame_id=$1`, [id])).rowCount) throw new Error('No image: the photo could not be read from Frame.io.');
       const url = storyImageUrl(cfg, id, String(now));
       const media = await d.post(url);
