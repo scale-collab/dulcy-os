@@ -198,6 +198,7 @@ before(async () => {
   if (skip) return;
   db = createPool(url!);
   await migrate(db);
+  await db.query(`DELETE FROM story_guides`);
   air = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -339,6 +340,7 @@ test('content.story: makes the guide doc once per video, shares it view-only, th
   const extra = { GOOGLE_KEY_FILE: google.keyFile, GOOGLE_SHEETS_BASE_URL: google.url };
   const guide = { title: 'Cold email basics', intro: 'What works.', points: [{ heading: 'First', text: 'the words' }, { heading: 'Next', text: 'more words' }] };
   try {
+    await db.query(`DELETE FROM story_guides`);
     created = [];
     tables[STORY_SEQ] = { [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true } };
     tables[CONTENT][VID] = { [CF.title]: 'My video', [CF.transcript]: 'the words', [CF_STORIES]: [SEQ] };
@@ -408,4 +410,22 @@ test('content.story: each frame gets its finished 1080x1920 image at a signed li
     assert.equal((await serve(`/story-image/${ids[0]}.jpg?s=${'x'.repeat(32)}`)).status, 404);
     assert.equal((await serve('/other')).handled, false);
   } finally { net.restore(); }
+});
+
+test('content.story: one guide per video even when its sequences are written at the same time (2026-12-11)', { skip }, async () => {
+  const { GuideClaims } = await import('../src/hq/contentStoryJob.js');
+  const vid = 'recGUIDERACE00001';
+  await db.query(`DELETE FROM story_guides WHERE video_id=$1`, [vid]);
+  const a = new GuideClaims(db, vid), b = new GuideClaims(db, vid), c = new GuideClaims(db, vid);
+  const wins = await Promise.all([a.claim(), b.claim(), c.claim()]);
+  assert.equal(wins.filter(Boolean).length, 1, 'only one of three makes the doc');
+  assert.deepEqual(await b.read(), { status: 'making', url: '', title: '' }, 'the others wait');
+  await a.done('https://docs.google.com/document/d/x/view', 'Guide');
+  assert.deepEqual(await c.read(), { status: 'done', url: 'https://docs.google.com/document/d/x/view', title: 'Guide' });
+  assert.equal(await c.claim(), false, 'a finished guide is never made again');
+  await a.failed();
+  assert.equal(await b.claim(), true, 'a failed guide can be tried again');
+  assert.equal(await c.claim(), false);
+  await db.query(`UPDATE story_guides SET updated_at = now() - interval '11 minutes' WHERE video_id=$1`, [vid]);
+  assert.equal(await c.claim(), true, 'a claim stuck over 10 minutes is taken over');
 });

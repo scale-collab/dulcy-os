@@ -2128,6 +2128,16 @@ CREATE TABLE IF NOT EXISTS story_images (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- One story guide doc per video (2026-12-11): a video's sequences are written at the same time, so the first one
+-- claims the guide here and the others wait for its link (before, each made its own doc).
+CREATE TABLE IF NOT EXISTS story_guides (
+  video_id    TEXT PRIMARY KEY,
+  status      TEXT NOT NULL DEFAULT 'making',
+  url         TEXT NOT NULL DEFAULT '',
+  title       TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Instagram story posts (2026-12-10): one row per Story Frames row the engine posted (or tried to); the claim that
 -- keeps a frame from being posted twice.
 CREATE TABLE IF NOT EXISTS story_posts (
