@@ -3,7 +3,7 @@
 ## Airtable → Postgres, step 1 (Alex 2026-12-10: "Yes start it")
 - **Live and checked (Alex, 2026-12-10 23:42):** 57 tables, 93,645 rows, all read in full, secrets not copied. Disk 87% used, 4.8 GB free.
 - **Attachments done (Alex's check, 2026-12-11 00:42 UTC):** 551 of 551 files on the server (202 MB), 0 failed. 57 tables, 93,698 rows. Onboarding's 2FA yes/no question copied.
-- **Then, still step 1:** HQ reads from the copy instead of Airtable.
+- **Order (Alex 2026-12-11):** build steps 2-5 in Postgres first. HQ keeps reading Airtable; it switches over slowly, part by part, only once everything is built and confirmed. Step 2 "agent area": exact scope UNKNOWN, ask Alex.
 - **Plan:** 1 live copy, 2 agent area, 3 replies, 4 campaigns/lead lists, 5 clients/sales/rest, 6 Airtable read-only for a month, then cancel. Josh uses only HQ; Softr is gone; Airtable buttons unused, its automations still used.
 
 ## TODAY 2026-12-10 (after Alex reviews the round-7 deploy)
