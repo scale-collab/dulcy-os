@@ -1215,6 +1215,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-11: Urgent calls: Cole calls for "ready to sign"; "client wants to leave" is urgent too (Atlas) (Alex)
 - A prospect or client saying they're ready to sign, start or get the contract is a Cole call (sales and closing), not Echo. Echo still spots it in the reply; Cole is who calls Alex.
 - A client saying they want to leave, cancel or not renew is an urgent item owned by Atlas (client success). Not built yet: on NEXT.md.
+- Widened the same day (Alex): any serious client-negative message is urgent for Atlas: upset or unhappy, a billing dispute (e.g. "you billed me for 5 booked calls, 2 didn't show, can you relook?"), threatening to leave. Routine notes are NOT urgent (e.g. "today's call no-showed").
 - Why: Alex: "If a client's about to sign, that's not Echo, that's Cole ... if a client says they're going to leave, should also be added to that list. That's like an Atlas thing."
 
 ### 2026-12-11: Old n8n workflows the engine already does get switched off, not patched (Alex)
@@ -1228,3 +1229,10 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-11: Airtable step 3: build it all, don't ask between parts (Alex)
 - **Rule:** Step 3 (replies: Emails, email history, Reply Agent Events) is built end to end without stopping to ask at each part. Each part ships behind a switch that is off until it is checked; the report at the end lists what was switched and what is left.
 - **Why:** Alex 2026-12-11: "yeah no need to ask just get to getting step 3 entirely done". The non-negotiables still hold (no sending, spending or client-facing changes without his OK for that action).
+
+### 2026-12-11: Agents keep one shared memory across chat and routine runs; newest logged rule beats memory (Alex)
+- Each agent (Ada, Atlas, Riley, Cole, Echo, Scribe, Scout, Ledger, Sienna) has one memory used by its HQ chat and its routine runs. It holds what the agent did, learned, decided and left open, with ET dates.
+- When asked what it did ("what did you fix the other day?"), an agent answers from its memory (and `recall`), not by guessing. If nothing is there, it says so.
+- Memory is a record, not a rule. If a memory line conflicts with a logged rule in this file, the newest logged rule wins.
+- Routine runs (Riley, Sienna) write one memory line per fix or finding and end with a short report to Alex's chat.
+- Why: Alex: "If I ask Riley 'what did you fix the other day?' it should know."

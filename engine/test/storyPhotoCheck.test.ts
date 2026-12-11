@@ -122,3 +122,11 @@ test('render: a photo full of faces gets the words beside it, never on it (Alex 
   assert.ok(textRows.length > 0 && photoRows.size > 0);
   assert.equal(textRows.filter((y) => photoRows.has(y)).length, 0, 'no line of words crosses the photo');
 });
+
+test('render: a sentence is never split by an empty line; "..." build-ups stay apart (Alex 2026-12-11)', async () => {
+  const { joinLines } = await import('../src/hq/storyImage.js');
+  assert.equal(joinLines('Would you trust AI\n\nto check your campaign data?'), 'Would you trust AI to check your campaign data?');
+  assert.equal(joinLines('After six years doing this,\n\nI do not think the subject line\n\nis what makes the email work.\n\nI open every email I get.'), 'After six years doing this, I do not think the subject line is what makes the email work.\n\nI open every email I get.');
+  assert.equal(joinLines('I used to finish the copy...\n\nload the list...\n\nthen find problems later\n\nin the reply inbox.'), 'I used to finish the copy...\n\nload the list...\n\nthen find problems later in the reply inbox.');
+  assert.equal(joinLines('Our outreach.\n\nOur lead list.'), 'Our outreach.\n\nOur lead list.');
+});

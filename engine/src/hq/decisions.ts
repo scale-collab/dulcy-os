@@ -12,6 +12,9 @@ import { canonAgent } from '../activity.js';
 import type { Db } from '../db/pool.js';
 import { lockRefusal } from './cardLock.js';
 import { CONTRACT_CARD_ACTION_NAMES } from './contractGuard.js';
+import { agentByName } from './agents.js';
+// The owning agent remembers what happened to its card (shared memory, Alex 2026-12-11).
+import { addMemorySafe } from './agentMemory.js';
 
 export type HqAirtable = Pick<AirtableClient, 'list' | 'get' | 'create' | 'update'>;
 
@@ -193,6 +196,7 @@ export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string,
     await at.update(EMAILS, emailRec, replyButtons(verdict, edited));
   }
   await at.update(DECISIONS, id, { [DF.status]: status, [DF.decidedBy]: decidedBy, [DF.decidedAt]: now.toISOString(), ...(wiseInput ? { [DF.actionInput]: JSON.stringify(wiseInput) } : {}) });
+  await addMemorySafe(opts.db, { agent: agentByName(card.agent) ?? 'Ada', source: 'engine', kind: 'did', title: `${decidedBy} ${verdict === 'reject' ? 'rejected' : verdict === 'edited' ? 'approved (edited)' : 'approved'} my card: ${card.title}`, detail: card.fix.slice(0, 400), refs: { decision: id }, at: now });
   // Alex 2026-11-27: approving a card that runs nothing means "go do it": it becomes a task on that agent's list.
   const runsNothing = !card.isReply && (!card.action || card.action === 'None');
   if (verdict === 'approve' && runsNothing && card.fix) {

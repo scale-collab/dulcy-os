@@ -2278,3 +2278,18 @@ CREATE INDEX IF NOT EXISTS agent_area_em_reply_at ON agent_area ((fields->>'fldb
 CREATE INDEX IF NOT EXISTS agent_area_em_meeting ON agent_area ((fields->>'fld7kOIDWTVycZtdA')) WHERE table_id = 'tblADFhWhTcLrl1UY';
 CREATE INDEX IF NOT EXISTS agent_area_em_lead ON agent_area ((fields->>'fldVkWkLFCGP9O1Aw')) WHERE table_id = 'tblADFhWhTcLrl1UY';
 CREATE INDEX IF NOT EXISTS agent_area_em_reply_id ON agent_area ((fields->>'fldvARFWnr4H2wC8V')) WHERE table_id = 'tblADFhWhTcLrl1UY';
+-- One shared memory per agent (Alex, 2026-12-11: "If I ask Riley 'what did you fix the other day?' it should know").
+-- HQ chat and the agent's routine runs (Riley, Sienna) read and write the same rows (engine/src/hq/agentMemory.ts).
+-- source: chat | routine | engine | alex. kind: did | learned | decided | open. superseded_by: a newer row that replaces it.
+CREATE TABLE IF NOT EXISTS agent_memory (
+  id            BIGSERIAL PRIMARY KEY,
+  agent         TEXT NOT NULL,
+  at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  source        TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  title         TEXT NOT NULL,
+  detail        TEXT NOT NULL DEFAULT '',
+  refs          JSONB NOT NULL DEFAULT '{}',
+  superseded_by BIGINT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_memory_recent ON agent_memory (agent, at DESC);
