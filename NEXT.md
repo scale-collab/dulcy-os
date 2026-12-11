@@ -2,7 +2,7 @@
 
 ## Airtable → Postgres, step 1 (Alex 2026-12-10: "Yes start it")
 - **Live and checked (Alex, 2026-12-10 23:42):** 57 tables, 93,645 rows, all read in full, secrets not copied. Disk 87% used, 4.8 GB free.
-- **Built (not deployed):** attachments copied to the server (`engine/src/airtable/mirrorFiles.ts`), and Onboarding's yes/no 2FA question now copied. After deploy, the `airtable-mirror status` last line shows Files: N of M on the server. Small tables' files come within minutes; big tables' after their next full read (within a day).
+- **Attachments done (Alex's check, 2026-12-11 00:42 UTC):** 551 of 551 files on the server (202 MB), 0 failed. 57 tables, 93,698 rows. Onboarding's 2FA yes/no question copied.
 - **Then, still step 1:** HQ reads from the copy instead of Airtable.
 - **Plan:** 1 live copy, 2 agent area, 3 replies, 4 campaigns/lead lists, 5 clients/sales/rest, 6 Airtable read-only for a month, then cancel. Josh uses only HQ; Softr is gone; Airtable buttons unused, its automations still used.
 
