@@ -20,6 +20,9 @@ services:
       - ../../clients:/app/knowledge/clients:ro
       - ../../rules:/app/knowledge/rules:ro
       - ../../skills:/app/knowledge/skills:ro
+      # Company facts the agents read (Alex's voice, business context, pricing). Missing before 2026-12-11, so
+      # every "talk like Alex" prompt ran without his voice file.
+      - ../../company:/app/knowledge/company:ro
       # HQ Chat files (Alex 2026-11-29): what Alex attaches and what agents send back. Persistent, never public.
       - chat-files:/app/data/chat-files
       # Airtable attachments copied to the server (migration step 1, 2026-12-10). Persistent, never public.

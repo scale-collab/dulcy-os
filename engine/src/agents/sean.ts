@@ -39,6 +39,7 @@ import { lessonsBlock, recentLessons } from './echoLessons.js';
 import type { Db } from '../db/pool.js';
 import { alexVoice } from './alexVoice.js';
 import { draftProblems, rulesFixInstruction } from './draftRules.js';
+import { rulesFor } from './rulesDigest.js';
 
 export const DraftSchema = z.object({
   action: z.enum(['reply', 'skip', 'ask_alex']),
@@ -200,7 +201,7 @@ export function sharedKnowledge(dir: string): string {
     `# What worked before (real reply data)\n${readKnowledge(dir, 'skills/echo-reply-handling/references/historical-patterns.md')}`,
     `# Methods from the creators we follow\n${readKnowledge(dir, 'skills/echo-reply-handling/references/creator-methods.md')}`,
     `# Sales method: beliefs, objections, follow-up\n${closers}`,
-    `# Standing rules (newest wins)\n${readKnowledge(dir, 'rules/RULES.md')}\n${readKnowledge(dir, 'rules/client-promise-contract.md')}`,
+    `# Standing rules (newest wins)\n${rulesFor(dir, 'Echo')}\n${readKnowledge(dir, 'rules/client-promise-contract.md')}`,
   ].join('\n\n---\n\n');
 }
 
