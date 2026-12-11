@@ -1131,3 +1131,8 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** "Do you have app based 2FA enabled?" is copied (a yes/no, not a secret). The 2FA secret key, passwords, tokens and API keys still never are.
 - **Rule:** Airtable attachments are copied to the server's own disk, bounded, and never while the disk has under 1.5 GB free.
 - **Why:** Alex: "that question can be okay becuase its just a yes or no. and yeah you can do that".
+
+### 2026-12-11: Each agent reads a rules digest; rule headings name the work they are about (Alex)
+- **Rule:** Agents no longer load all of this file. Each reads a digest (`engine/src/agents/rulesDigest.ts`): the always-on sections (how to read, safety and approval, how to work with Alex, talk like Alex, how agents report), every section whose HEADING is about its work, every rule from the last 7 days, then the newest other rules up to a size cap (Echo and Scribe 80k characters, Atlas's planner 100k, HQ chat 60k, Cole's call reviews 20k). So a new rule's heading must name the agent or the work it covers (e.g. "Echo ...", "Campaign lists ...", "Xero ..."), or after a week only agents with room left will see it. Keep the 1-hour prompt cache as it is (Alex: he often steps away for about 5 minutes).
+- **Why:** Spending review. The whole file (~290k characters, ~72k tokens) sat in Echo's, Scribe's and Atlas's cached prompts, so every rule change made all three pay to write it again; HQ chat read only the OLDEST 60k characters and missed every rule written after about 2026-11-26 (Ledger raised a false Opus alarm from a rule it never saw).
+

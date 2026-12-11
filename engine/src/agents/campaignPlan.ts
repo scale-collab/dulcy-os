@@ -60,6 +60,7 @@ import { onboardingIsOn } from '../instant/jobs.js';
 import { agencyPerf, dropOldRate, perfLines, perfText, pool, cleanOldRates } from '../campaign/perfText.js';
 import { alexVoice } from './alexVoice.js';
 import { BUSINESS_PHONE_PROMPT, phonesKind, wantsBusiness, wantsMobile, type PhonesKind } from '../leadlist/phones.js';
+import { rulesFor } from './rulesDigest.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
 
@@ -498,7 +499,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const claude = createClaude({ tag: { agent: 'Atlas', job: 'campaign plans' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const plan: PlanT = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: async (): Promise<PlanT> => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md'),
+    run: async (): Promise<PlanT> => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), rulesFor(cfg.knowledgeDir, 'Atlas', 100_000), k('skills/atlas-campaign-operator/references/market-watch.md'),
         // The experts Alex follows (Nick Abraham, Mitchell Keller): offers and what replies, from the repo knowledge.
         k('skills/forge-offers/references/offer-strategy.md').slice(0, 20_000), k('skills/forge-offers/references/offer-design-nick-abraham.md').slice(0, 15_000), k('skills/scribe-cold-email-copywriter/references/creator-learnings.md').slice(0, 12_000)].join('\n\n---\n\n')],
       [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the offer on the client record.', docs ? `# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}` : '',
@@ -579,7 +580,7 @@ async function planListOnly(ctx: Parameters<Stage>[0], at: AirtableClient, row: 
   const claude = createClaude({ tag: { agent: 'Atlas', job: 'campaign plans' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const plan: PlanT = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: async (): Promise<PlanT> => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), readKnowledge(cfg.knowledgeDir, 'rules/RULES.md')], LIST_ONLY_NOTE, user, 'high'),
+    run: async (): Promise<PlanT> => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), rulesFor(cfg.knowledgeDir, 'Atlas', 100_000)], LIST_ONLY_NOTE, user, 'high'),
     dryRunResult: () => ({}) as PlanT,
   });
   plan.campaign_name = name;

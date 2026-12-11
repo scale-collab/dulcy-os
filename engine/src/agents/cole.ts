@@ -17,6 +17,7 @@ import { readKnowledge } from './knowledge.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { createCloseClient } from '../providers/close.js';
 import { closeUpdateLive, coleUpdateClose, type CloseUpdateRow } from '../hq/closeUpdates.js';
+import { rulesFor } from './rulesDigest.js';
 
 const DAY = 86_400_000;
 
@@ -121,7 +122,7 @@ export const coleReviewStage: Stage = async (ctx) => {
   const claude = createClaude({ tag: { agent: 'Cole', job: 'call reviews' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   const method = [k('skills/cole-sales-closing/SKILL.md'), k('skills/cole-sales-closing/references/closers-methods.md')].join('\n\n');
-  const framework = [k('skills/cole-sales-closing/references/sales-coaching-sales-framework.md'), k('skills/cole-sales-closing/references/sales-coaching-diagnostics.md'), k('rules/RULES.md').slice(0, 20_000)].join('\n\n');
+  const framework = [k('skills/cole-sales-closing/references/sales-coaching-sales-framework.md'), k('skills/cole-sales-closing/references/sales-coaching-diagnostics.md'), rulesFor(cfg.knowledgeDir, 'Cole', 20_000)].join('\n\n');
   const slack = cfg.slackBotToken ? createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl }) : null;
   const out: string[] = []; let reviewed = 0;
   for (const m of todo) {

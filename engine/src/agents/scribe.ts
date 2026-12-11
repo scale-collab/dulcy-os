@@ -25,6 +25,7 @@ import { logActivity } from '../activity.js';
 import type { PlanRow, PlanT } from './campaignPlan.js';
 import { loadSettings } from './settings.js';
 import { alexVoice } from './alexVoice.js';
+import { rulesFor } from './rulesDigest.js';
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const PERF = 'skills/scribe-cold-email-copywriter/references/ingest/performance';
@@ -337,7 +338,7 @@ export const scribeCopyStage: Stage = async (ctx) => {
     `# Scribe playbook\n${k('skills/scribe-cold-email-copywriter/references/playbook.md')}`,
     `# Real results across every campaign we ran (agency averages, A/B tests, patterns)\n${k(`${PERF}/analysis.md`)}`,
     `# The top 10 and bottom 10 campaigns, full copy\n${k(`${PERF}/top-bottom.md`)}`,
-    `# Standing rules (newest wins)\n${k('rules/RULES.md')}\n${k('rules/client-promise-contract.md')}`,
+    `# Standing rules (newest wins)\n${rulesFor(cfg.knowledgeDir, 'Scribe')}\n${k('rules/client-promise-contract.md')}`,
     `# Recent learnings from creators and the market (claims, not benchmarks; rules and client facts win)\n${k('skills/scribe-cold-email-copywriter/references/creator-learnings.md')}`,
   ].join('\n\n---\n\n');
   const user = [

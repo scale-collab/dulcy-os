@@ -12,6 +12,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { readKnowledge } from '../agents/knowledge.js';
+import { rulesFor } from '../agents/rulesDigest.js';
 import { CP } from '../agents/campaignPlan.js';
 /** Airtable Campaigns: the EmailBison campaign id field (engine/src/campaign/statsSync.ts). */
 const CAMPAIGN_EB_ID = 'fldxSETE3D66RyWRH';
@@ -540,7 +541,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
 
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   // Talk like Alex (2026-11-30): the no-fluff rule and his voice profile ride in the first (cached) block.
-  const stable = [`${guide(t.agent, asked, t.askedBy)}\n\n${alexVoice(cfg.knowledgeDir)}`, k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
+  const stable = [`${guide(t.agent, asked, t.askedBy)}\n\n${alexVoice(cfg.knowledgeDir)}`, k(AGENTS[t.agent].skill).slice(0, 40_000), rulesFor(cfg.knowledgeDir, t.agent, 60_000)];
   const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? t.askedBy : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}${root ? `\nThis question is a reply in a thread on one message from ${root.author} (shown first). Answer in the thread, about that message.` : ''}${reactions ? `\n${reactions}` : ''}`;
   const phone = Boolean(t.phone) && !asked;
   const canAttach = user.role === 'owner' && !asked && !phone;
