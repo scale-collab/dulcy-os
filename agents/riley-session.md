@@ -32,6 +32,7 @@ Where things are:
 - **Decisions** table: `tbldkqPZFBxeEVqg3`. A row with Status New is posted to Slack by the engine. ✅ runs its Action.
   - **Changes run from ONE card type: Action `Run Change` (agents/run-change.md).** When Alex approved a card that had nothing to run (Action None, "Approved (no automatic action)"), post the Run Change card with `"follows": "<that card rec>"`: it runs on his approval, no second tap. Never leave an approved card with nothing done.
   - Field IDs: Title `fldxt2f4sQhBHje9E`, Agent `fld165gTuw6x42nUz`, Status `fldtrMYNj5kHZgtf2`, Client `fld56YtMn1GufxyOe`, Issue `fld0OlnGJ5FFEDCok`, Checked `fldxArl8q8r43fq6l`, Fix `fldNtMhO2GYWd7abK`, Details `fldqoWVHJsnDSCuZU`, Action `fldF1Mzz8TG8SKv82`, Action Input `fldoFEqnb3EOLrCr6`.
+- **Moving to Postgres (step 2, 2026-12-11):** Decisions, System Issues and the Activity Log move off Airtable one table at a time (`airtable-area move`). Once a table is moved, Airtable no longer shows its new rows and a write there is lost. So read and write all three through the **agent-area link** at the foot of your fire message (`/agent-area?...`, valid 72 h): `list`, `get`, `create`, `update`, fields by name. Same rules: a card is made as you with Status New; only Alex approves. No link in the message → Airtable as before.
   - Write select values by name with typecast on.
 
 ## Each run, in this order

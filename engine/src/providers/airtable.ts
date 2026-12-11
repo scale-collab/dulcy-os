@@ -8,8 +8,13 @@
 // no EMAILBISON_KEY_WS<ID> (new clients from onboarding work without bison-keys-sync). The hand-run bison-keys-sync
 // command reads it through bisonKeysForSync(). Every other read refuses that field and strips it from any answer.
 import { PermanentError, RetryableError } from '../errors.js';
+import { areaFor } from '../agentArea/store.js';
 
-export interface AirtableOptions { apiKey?: string; baseId: string; baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch; minGapMs?: number }
+export interface AirtableOptions {
+  apiKey?: string; baseId: string; baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch; minGapMs?: number;
+  /** false = always Airtable, even for a table moved to Postgres (the move itself and the mirror use this). */
+  route?: boolean;
+}
 
 /**
  * Airtable allows 5 requests a second per base and answers 429 above that, then refuses the base for
@@ -84,9 +89,14 @@ export function createAirtableClient(o: AirtableOptions) {
     return out;
   }
 
+  // Airtable → Postgres step 2 (Alex 2026-12-11): a table moved to Postgres (Decisions, Activity Log, System Issues,
+  // Reply Agent Events, one switch each) is read and written there instead; every other table is untouched.
+  const pg = (tableId: string) => (o.route === false ? Promise.resolve(null) : areaFor(tableId));
+
   return {
     /** Records matching a formula, only the named fields (all pages). Never the "EmailBison API" key field (refused, and stripped). */
     async list(tableId: string, formula: string, fieldIds: string[], maxRecords = 100, opts: { byName?: boolean; sortField?: string; sortDesc?: boolean } = {}): Promise<AirtableRecord[]> {
+      const s = await pg(tableId); if (s) return s.list(tableId, formula, fieldIds, maxRecords, opts);
       if (fieldIds.some(isBisonKeyField) || formula.includes(BISON_KEY_FIELD) || /\{\s*emailbison\s*api\s*\}/i.test(formula)) {
         throw new PermanentError('Database: the "EmailBison API" field is never read here (a workspace key)');
       }
@@ -114,6 +124,7 @@ export function createAirtableClient(o: AirtableOptions) {
     /** One record, only the named fields (a list call by RECORD_ID, so no other field is read). */
     async get(tableId: string, recordId: string, fieldIds: string[]): Promise<AirtableRecord | null> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) return null;
+      const s = await pg(tableId); if (s) return s.get(tableId, recordId, fieldIds);
       return (await this.list(tableId, `RECORD_ID()='${recordId}'`, fieldIds, 1))[0] ?? null;
     },
     /**
@@ -142,6 +153,7 @@ export function createAirtableClient(o: AirtableOptions) {
     },
     /** Create one record (fields by ID); returns its record ID. */
     async create(tableId: string, fields: Record<string, unknown>): Promise<string> {
+      const s = await pg(tableId); if (s) return s.create(tableId, fields);
       const r = await call('POST', `/${tableId}`, { records: [{ fields }], typecast: true });
       const id = String(r.records?.[0]?.id ?? '');
       if (!id) throw new RetryableError('Database: no record ID returned for the new record');
@@ -149,6 +161,7 @@ export function createAirtableClient(o: AirtableOptions) {
     },
     /** Update fields by ID. Select options are given by name (typecast). */
     async update(tableId: string, recordId: string, fields: Record<string, unknown>): Promise<void> {
+      const s = await pg(tableId); if (s) return s.update(tableId, recordId, fields);
       await call('PATCH', `/${tableId}`, { records: [{ id: recordId, fields }], typecast: true });
     },
     /**
@@ -157,6 +170,7 @@ export function createAirtableClient(o: AirtableOptions) {
      */
     async remove(tableId: string, recordId: string): Promise<void> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Database: not a record id');
+      const s = await pg(tableId); if (s) return s.remove(tableId, recordId);
       await call('DELETE', `/${tableId}/${recordId}`);
     },
     /**
@@ -165,6 +179,7 @@ export function createAirtableClient(o: AirtableOptions) {
      */
     async comment(tableId: string, recordId: string, text: string): Promise<string> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Database: not a record id');
+      const s = await pg(tableId); if (s) return s.comment(tableId, recordId, text);
       const r = await call('POST', `/${tableId}/${recordId}/comments`, { text: String(text).slice(0, 10_000) });
       const id = String(r?.id ?? '');
       if (!id) throw new RetryableError('Database: no comment id returned');
@@ -173,11 +188,13 @@ export function createAirtableClient(o: AirtableOptions) {
     /** Remove one comment (undo of add_note). */
     async deleteComment(tableId: string, recordId: string, commentId: string): Promise<void> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId) || !/^com[A-Za-z0-9]{14}$/.test(commentId)) throw new PermanentError('Database: not a record or comment id');
+      const s = await pg(tableId); if (s) return s.deleteComment(tableId, recordId, commentId);
       await call('DELETE', `/${tableId}/${recordId}/comments/${commentId}`);
     },
     /** Update up to 10 records in one call (Airtable's limit). HQ round 2: bulk inbox limits mirror. */
     async updateMany(tableId: string, records: { id: string; fields: Record<string, unknown> }[]): Promise<void> {
       if (records.length > 10) throw new PermanentError('Database: at most 10 records per update');
+      const s = await pg(tableId); if (s) return s.updateMany(tableId, records);
       if (records.length) await call('PATCH', `/${tableId}`, { records, typecast: true });
     },
   };

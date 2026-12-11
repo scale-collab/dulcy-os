@@ -17,11 +17,17 @@ import { createAirtableClient } from './providers/airtable.js';
 import { setUsageSink } from './providers/claude.js';
 import { startMirror } from './airtable/mirror.js';
 import { startMirrorFiles } from './airtable/mirrorFiles.js';
+import { AreaStore, setAgentArea } from './agentArea/store.js';
+import { startAreaLateRows } from './agentArea/move.js';
 import { aiUsageSink } from './hq/aiSpend.js';
 
 const cfg = loadConfig();
 const db = createPool(cfg.databaseUrl);
 await migrate(db);
+// Airtable → Postgres step 2 (Alex 2026-12-11): a table switched to Postgres (`cli.js airtable-area move`) is served
+// from there by every Airtable client; nothing is switched by default. The Airtable reader is only the just-moved net.
+const rawAt = cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl, route: false }) : null;
+setAgentArea(new AreaStore(db, { pull: rawAt ? (t, id) => rawAt.get(t, id, []) : undefined }));
 // AI spend (Alex 2026-12-04): every Claude call's tokens, for Ledger's weekly report.
 setUsageSink(aiUsageSink(db));
 // Webhook secrets from the hook_secrets table (hooks connect / hooks secret) join the .env ones before anything starts.
@@ -66,6 +72,8 @@ if (cfg.airtableMirrorOn && cfg.airtableApiKey) {
   // Its attachments onto the server (2026-12-10): from Airtable's file links, bounded, never under 1.5 GB disk free.
   if (cfg.airtableMirrorFilesOn) startMirrorFiles({ db, dir: cfg.airtableMirrorFilesDir }, stop.signal);
 }
+// Rows something still writes to a moved table in Airtable are copied in every 5 minutes (and logged).
+startAreaLateRows(db, stop.signal);
 // Copy-change cards drawn like the copy card (Alex 2026-12-08): open ones made earlier are redrawn once at start.
 if (cfg.airtableApiKey) {
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });

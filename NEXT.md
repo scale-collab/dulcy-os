@@ -4,6 +4,7 @@
 - **Live and checked (Alex, 2026-12-10 23:42):** 57 tables, 93,645 rows, all read in full, secrets not copied. Disk 87% used, 4.8 GB free.
 - **Attachments done (Alex's check, 2026-12-11 00:42 UTC):** 551 of 551 files on the server (202 MB), 0 failed. 57 tables, 93,698 rows. Onboarding's 2FA yes/no question copied.
 - **Order (Alex 2026-12-11):** build steps 2-5 in Postgres first. HQ keeps reading Airtable; it switches over slowly, part by part, only once everything is built and confirmed. Step 2 "agent area" (Alex 2026-12-11) = 4 tables that move fully to Postgres: Decisions, Activity Log, System Issues, Dulcy Reply Agent Events. Tasks is not in step 2.
+- **Step 2 built (2026-12-11), nothing moved yet.** Per table, after deploy: `airtable-area check <table>` (all SAME) → `airtable-area move <table>`. Order: activity → issues → decisions. Undo: `airtable-area back <table>`. **Blocked:** Reply Agent Events, until the 5 n8n workflows and the OOO Airtable automation that write it are switched (live sending change: Alex's OK; n8n access needs sign-in). After a move, that table's Airtable views stop updating.
 - **Plan:** 1 live copy, 2 agent area, 3 replies, 4 campaigns/lead lists, 5 clients/sales/rest, 6 Airtable read-only for a month, then cancel. Josh uses only HQ; Softr is gone; Airtable buttons unused, its automations still used.
 
 ## TODAY 2026-12-10 (after Alex reviews the round-7 deploy)

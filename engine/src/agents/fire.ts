@@ -16,6 +16,7 @@
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { taskLinkHowTo, taskLinkUrl } from '../hq/taskLink.js';
+import { areaLinkHowTo, areaLinkUrl } from '../agentArea/link.js';
 
 /**
  * What starting a routine needs: the triggers, and (for the signed task-update links) the engine's secret
@@ -113,10 +114,11 @@ function scrub(s: string, cfg: FireCfg, agent: string): string {
 }
 
 /** The text the routine gets: what happened, item by item, inside one <routine-fire-payload> block. */
-export function fireText(agent: string, items: { reason: string; details: string; link?: string }[], at: Date): string {
+export function fireText(agent: string, items: { reason: string; details: string; link?: string }[], at: Date, areaLink?: string): string {
   const runbook = AGENT_RUNBOOK[agent] ?? `your runbook`;
   const head = `Instant run for ${agent}, started by the Dulcy engine at ${at.toISOString()} (${items.length} item${items.length === 1 ? '' : 's'}).\n<${TAG}>\n`;
-  const foot = `</${TAG}>\nHandle the items above first (${runbook}: "If a <${TAG}> block is present"), then the rest of the runbook. Approval rules are unchanged.`;
+  // The agent-area link (Airtable → Postgres step 2, 2026-12-11): cards, System Issues and the log go through it.
+  const foot = `</${TAG}>\nHandle the items above first (${runbook}: "If a <${TAG}> block is present"), then the rest of the runbook. Approval rules are unchanged.${areaLink ? `\n${areaLinkHowTo(areaLink)}` : ''}`;
   const safe = (s: string) => s.replace(new RegExp(`</?${TAG}>`, 'gi'), '[payload tag]');
   let body = '';
   for (const [i, x] of items.entries()) {
@@ -194,7 +196,7 @@ async function send(db: Db, cfg: FireCfg, a: string, target: { url: string; toke
   // Each HQ task gets a fresh signed update link (made now; never stored or logged).
   const linkCfg = cfg.engineSecret && cfg.enginePublicUrl ? { engineSecret: cfg.engineSecret, enginePublicUrl: cfg.enginePublicUrl } : null;
   const withLinks = items.map((x) => ({ ...x, link: linkCfg && x.taskId ? taskLinkUrl(linkCfg, x.taskId, x.taskAgent || a, at.getTime()) : undefined }));
-  const body = JSON.stringify({ text: fireText(a, withLinks, at) });
+  const body = JSON.stringify({ text: fireText(a, withLinks, at, linkCfg ? areaLinkUrl(linkCfg, a, at.getTime()) : undefined) });
   const finish = async (status: string, f: { http?: number; attempts: number; error?: string; sessionId?: string; sessionUrl?: string; release?: boolean; blockedUntil?: Date }) => {
     await db.query(`UPDATE agent_fires SET status=$2, http_status=$3, attempts=$4, error=$5, session_id=$6, session_url=$7, finished_at=$8 WHERE id=$1`,
       [fireId, status, f.http ?? null, f.attempts, scrub(f.error ?? '', cfg, a), f.sessionId ?? '', f.sessionUrl ?? '', fireRuntime.now()]);
