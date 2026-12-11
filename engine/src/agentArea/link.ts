@@ -1,0 +1,141 @@
+// The agent-area link (Airtable → Postgres step 2, 2026-12-11). A cloud agent session (Riley, Sienna) has no database
+// and wrote its Decisions cards and System Issues straight into Airtable. Once those tables live in Postgres, it uses this
+// signed link instead (each start carries one, made like the HQ task links: 72 hours, one agent, an HMAC from
+// ENGINE_SECRET, nothing new stored). It works the same before and after a move: the engine's own client decides where
+// the row lives.
+//
+//   POST <ENGINE_PUBLIC_URL>/agent-area?a=<agent>&e=<expiry>&s=<signature>
+//   {"op":"list","table":"decisions","formula":"{Status}='Waiting'","fields":["Title","Status"],"max":50}
+//   {"op":"get","table":"issues","id":"rec…"}
+//   {"op":"create","table":"decisions","fields":{"Title":"…","Issue":"…","Proposed Fix":"…","Action":"None"}}
+//   {"op":"update","table":"issues","id":"rec…","fields":{"Status":"Applied","Result":"…"}}
+//
+// Rules (the approval rules do not change):
+//   • tables: decisions, issues (System Issues), activity (Activity Log). Not Reply Agent Events.
+//   • a card is always made as the link's own agent, with Status New; an agent may change only its own card, only
+//     while it is New or Waiting, and never its Status, who decided, when, the Slack thread or the Result: only Alex
+//     (HQ, Slack) approves;
+//   • activity: add a line only (as the link's agent); System Issues: add and change (Riley's own table);
+//   • at most 200 calls per agent per hour; a body of at most 200 KB; no link or signature is ever logged.
+import type http from 'node:http';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { Db } from '../db/pool.js';
+import type { Config } from '../config.js';
+import type { AirtableClient } from '../providers/airtable.js';
+import { agentByName } from '../hq/agents.js';
+import { areaField, areaTable, type AreaTable } from './spec.js';
+
+export const AREA_LINK = { ttlMs: 72 * 3_600_000, perHour: 200, bodyMax: 200_000, maxList: 200 } as const;
+const TABLES = new Set(['decisions', 'issues', 'activity']);
+const CARD_LOCKED = new Set(['Status', 'Decided By', 'Decided At', 'Slack Channel', 'Slack TS', 'Result', 'Agent']);
+
+const key = (cfg: Pick<Config, 'engineSecret'>) => createHash('sha256').update(`agent-area-link:${cfg.engineSecret}`).digest();
+export const areaLinkSig = (cfg: Pick<Config, 'engineSecret'>, agent: string, exp: number) => createHmac('sha256', key(cfg)).update(`${agent}.${exp}`).digest('base64url');
+export function areaLinkUrl(cfg: Pick<Config, 'engineSecret' | 'enginePublicUrl'>, agent: string, now = Date.now()): string {
+  const exp = Math.floor((now + AREA_LINK.ttlMs) / 1000);
+  return `${cfg.enginePublicUrl}/agent-area?a=${encodeURIComponent(agent)}&e=${exp}&s=${areaLinkSig(cfg, agent, exp)}`;
+}
+const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+export function areaLinkOk(cfg: Pick<Config, 'engineSecret'>, a: string | null, e: string | null, s: string | null, now = Date.now()): boolean {
+  const exp = Number(e);
+  if (!cfg.engineSecret || !a || agentByName(a) !== a || !Number.isInteger(exp) || !s || s.length > 100) return false;
+  const nowSec = Math.floor(now / 1000);
+  if (exp < nowSec || exp > nowSec + AREA_LINK.ttlMs / 1000 + 60) return false;
+  return same(areaLinkSig(cfg, a, exp), s);
+}
+
+/** The lines each start carries under the link. */
+export const areaLinkHowTo = (link: string) =>
+  `Decisions cards, System Issues and the Activity Log: read and write them through this link, not Airtable (they are moving to Postgres): ${link}\n` +
+  `curl -X POST -H 'content-type: application/json' -d '<json>' '<link>' with {"op":"list","table":"decisions"|"issues"|"activity","formula":"{Status}='Waiting'","fields":["Title"],"max":50} · {"op":"get","table":…,"id":"rec…"} · {"op":"create","table":…,"fields":{"Title":"…"}} · {"op":"update","table":…,"id":"rec…","fields":{…}}. Fields by name. A card is made as you with Status New; only Alex approves.`;
+
+type At = Pick<AirtableClient, 'list' | 'get' | 'create' | 'update'>;
+const byName = (t: AreaTable, fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [areaField(t, k)?.name ?? k, v]));
+
+/** One call through the link. Pure of HTTP: returns status and body. */
+export async function applyAreaLink(db: Db, at: At, agent: string, body: unknown, now = new Date()): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { status: 400, body: { ok: false, error: 'send a JSON object' } };
+  const b = body as Record<string, any>;
+  const t = TABLES.has(String(b.table)) ? areaTable(String(b.table)) : undefined;
+  if (!t) return { status: 400, body: { ok: false, error: 'table must be decisions, issues or activity' } };
+  const calls = Number((await db.query(`SELECT count(*)::int AS n FROM agent_area_calls WHERE agent=$1 AND at > $2::timestamptz - interval '1 hour'`, [agent, now])).rows[0]?.n ?? 0);
+  if (calls >= AREA_LINK.perHour) return { status: 429, body: { ok: false, error: `at most ${AREA_LINK.perHour} calls an hour` } };
+  await db.query(`INSERT INTO agent_area_calls (agent, at) VALUES ($1,$2)`, [agent, now]);
+  await db.query(`DELETE FROM agent_area_calls WHERE at < $1::timestamptz - interval '1 day'`, [now]).catch(() => undefined);
+  const fieldsIn = (x: unknown): Record<string, unknown> | string => {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return 'fields must be an object';
+    for (const k of Object.keys(x)) if (!areaField(t, k)) return `unknown field "${k}" in ${t.name}`;
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => [areaField(t, k)!.name, v]));
+  };
+  const all = t.fields.map((f) => f.id);
+  try {
+    switch (String(b.op)) {
+      case 'list': {
+        const want = Array.isArray(b.fields) && b.fields.length ? b.fields.map(String) : all;
+        for (const k of want) if (!areaField(t, k)) return { status: 400, body: { ok: false, error: `unknown field "${k}" in ${t.name}` } };
+        const max = Math.max(1, Math.min(AREA_LINK.maxList, Number(b.max) || 50));
+        const rows = await at.list(t.id, String(b.formula ?? '') || 'TRUE()', want.map((k: string) => areaField(t, k)!.id), max);
+        return { status: 200, body: { ok: true, records: rows.map((r) => ({ id: r.id, fields: byName(t, r.fields), createdTime: r.createdTime })) } };
+      }
+      case 'get': {
+        const r = await at.get(t.id, String(b.id ?? ''), all);
+        return r ? { status: 200, body: { ok: true, record: { id: r.id, fields: byName(t, r.fields), createdTime: r.createdTime } } } : { status: 404, body: { ok: false, error: 'no such record' } };
+      }
+      case 'create': {
+        const f = fieldsIn(b.fields); if (typeof f === 'string') return { status: 400, body: { ok: false, error: f } };
+        if (t.key === 'decisions') {
+          for (const k of CARD_LOCKED) if (k !== 'Status' && k !== 'Agent' && f[k] !== undefined) return { status: 400, body: { ok: false, error: `"${k}" is set by the engine or by Alex, not by an agent` } };
+          if (f.Status !== undefined && f.Status !== 'New') return { status: 400, body: { ok: false, error: 'a card starts as New; only Alex approves' } };
+          Object.assign(f, { Agent: agent, Status: 'New' });
+        }
+        if (t.key === 'activity') Object.assign(f, { Agent: agent, When: f.When ?? now.toISOString() });
+        const id = await at.create(t.id, f);
+        return { status: 200, body: { ok: true, id } };
+      }
+      case 'update': {
+        if (t.key === 'activity') return { status: 400, body: { ok: false, error: 'Activity Log lines are not changed, only added' } };
+        const f = fieldsIn(b.fields); if (typeof f === 'string') return { status: 400, body: { ok: false, error: f } };
+        const id = String(b.id ?? '');
+        if (t.key === 'decisions') {
+          for (const k of Object.keys(f)) if (CARD_LOCKED.has(k)) return { status: 400, body: { ok: false, error: `"${k}" is set by the engine or by Alex, not by an agent` } };
+          const cur = await at.get(t.id, id, [areaField(t, 'Agent')!.id, areaField(t, 'Status')!.id]);
+          if (!cur) return { status: 404, body: { ok: false, error: 'no such record' } };
+          const owner = agentByName(String(cur.fields[areaField(t, 'Agent')!.id] ?? ''));
+          if (owner !== agent) return { status: 403, body: { ok: false, error: 'only the agent that made a card can change it' } };
+          const st = String(cur.fields[areaField(t, 'Status')!.id] ?? '');
+          if (st !== 'New' && st !== 'Waiting') return { status: 409, body: { ok: false, error: `the card is ${st}: it can no longer be changed` } };
+        }
+        await at.update(t.id, id, f);
+        return { status: 200, body: { ok: true, id } };
+      }
+      default: return { status: 400, body: { ok: false, error: 'op must be list, get, create or update' } };
+    }
+  } catch (e) {
+    return { status: 400, body: { ok: false, error: String((e as Error).message ?? e).slice(0, 300) } };
+  }
+}
+
+async function readSmall(req: http.IncomingMessage, limit: number): Promise<string | null> {
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const c of req) { size += (c as Buffer).length; if (size > limit) return null; chunks.push(c as Buffer); }
+  return Buffer.concat(chunks).toString('utf8');
+}
+const answer = (res: http.ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+};
+
+export async function handleAreaLink(db: Db, cfg: Pick<Config, 'engineSecret'>, at: At | undefined, req: http.IncomingMessage, res: http.ServerResponse, url: URL, now = Date.now()): Promise<boolean> {
+  if (url.pathname !== '/agent-area') return false;
+  if (req.method !== 'POST') { answer(res, 405, { ok: false, error: 'POST only' }); return true; }
+  const a = url.searchParams.get('a');
+  if (!areaLinkOk(cfg, a, url.searchParams.get('e'), url.searchParams.get('s'), now)) { answer(res, 403, { ok: false, error: 'bad or expired link' }); return true; }
+  if (!at) { answer(res, 503, { ok: false, error: 'the database is not connected on this server' }); return true; }
+  const raw = await readSmall(req, AREA_LINK.bodyMax);
+  if (raw === null) { answer(res, 413, { ok: false, error: 'body too large' }); return true; }
+  let body: unknown; try { body = JSON.parse(raw || '{}'); } catch { answer(res, 400, { ok: false, error: 'invalid JSON' }); return true; }
+  const r = await applyAreaLink(db, at, a!, body, new Date(now));
+  console.log(JSON.stringify({ level: 'info', message: 'agent area link', agent: a, op: (body as any)?.op, table: (body as any)?.table, status: r.status }));
+  answer(res, r.status, r.body);
+  return true;
+}

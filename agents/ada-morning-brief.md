@@ -20,6 +20,7 @@ what to do first. Business only (no personal items). Alex's time zone: America/N
 - If the repo is in the session (`dulcy-os`), read `CLAUDE.md`, `rules/RULES.md` and `NEXT.md` first; rules there win.
 
 **Where to read (Airtable base `appxqINt5XKw7a76A`)**
+_Step 2 (2026-12-11): Decisions and the Activity Log move to Postgres one at a time. The engine's brief reads them through its own client, which follows the move. A session reading Airtable directly misses new rows of a moved table: `airtable-area status` shows which are moved._
 1. **Waiting on Alex** — Decisions table `tbldkqPZFBxeEVqg3`, Status New or Waiting (fields: Title, Agent, Client). Count by agent; list the oldest 5 titles.
 2. **Replies (last 24 h)** — Emails table `tblADFhWhTcLrl1UY`: rows with *Latest Reply Time* in the last 24 h; count new interested replies (Lead Status Interested / Meeting Request / Info Request) per client; count drafts waiting (*Dulcy Reply Agent State* = Needs Approval) and replies sent by Dulcy in the last 24 h (*Dulcy Reply Agent Sent At*).
 3. **Meetings** — Emails rows with *Meeting Booked At* in the last 24 h (count + client). Today's calls: Alex's Google Calendar (today, ET) — time, who, company.
