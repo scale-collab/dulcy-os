@@ -3,7 +3,7 @@
 ## NEXT (Alex 2026-12-11): agents that work like real employees
 1. Step 1 building now: no small lookup cap for any agent, search inside every n8n workflow, Make connected to HQ read-only (Alex adds MAKE_API_TOKEN on the server).
 2. Step 2: one brain per agent. The daily repair run and chat Riley share one memory (Alex: "if I ask Riley what did you fix the other day, it should know"). Every HQ agent runs on the same full setup as Claude Code, knows who it reports to and who it talks to.
-3. Urgent item: client says they want to leave / cancel / not renew → Atlas calls Alex (detection source to pick: client Slack channels, client emails, Close notes).
+3. Urgent item: a serious client-negative message (wants to leave, upset, billing dispute like "billed for 5 calls, 2 no-showed, relook?"; NOT routine "today's call no-showed") → Atlas calls Alex (detection source to pick: client Slack channels, client emails, Close notes).
 5. Engine GPT calls are not in the AI usage log (only Claude is), so Riley said "engine: no GPT" when the engine does use gpt-5.6 (stories, thumbnails, posts, filters), gpt-5.6-luna (OPENAI_MODEL default), gpt-image-2 and gpt-4o-mini voice. Log OpenAI calls in ai_usage too.
 4. Ada comes to Alex first, not only in the morning brief: texts when something needs him (time-sensitive card waiting, a client problem, something stuck), quiet hours and a daily cap, no overlap with the agents' own urgent calls. Alex: otherwise "I just go straight to Atlas ... then what's the point of Ada?" Not urgent; after steps 1-2.
 
