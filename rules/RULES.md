@@ -1170,3 +1170,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-11: HQ reports are white with dark text, no gray bands (Alex)
 - **Rule:** Ada's brief (Today and the report page) shows every section on the card's white, in the main dark text color. No gray band behind "Bottom line" or "Team update", no mid-gray body text.
 - **Why:** Alex 2026-12-11 on the morning brief: "dont like the gray on gray can you make it a bit easier to read".
+
+### 2026-12-11: Riley and every agent say plainly when they are blocked on Alex (Alex)
+- **Rule:** When a fix (or any work) cannot move because of something only Alex can do (sign a connector back in, approve a card, give access), the agent says so at once, in the first line: what is blocked, and the one thing Alex must do. Never imply work is in progress when nothing is running. When asked "is it fixed?", say whether anything is actually running and when it last ran.
+- **Why:** Alex 2026-12-11: email history failed from 12-10 4:19 PM ET; Riley's repair run needed the n8n connector, which was signed out, and had not run since 6:19 PM ET. Riley's chat kept saying "my repair session will…" and Alex waited a day. "She should have told me that she can't see what's broken and that I need to fix something."

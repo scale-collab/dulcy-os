@@ -49,6 +49,7 @@ Snapshots go stale. **Always re-read the live version before a fix** and compare
 Read [operations-automation.md](references/operations-automation.md) for idempotency, retries and recovery, and [automation-checklist.md](references/automation-checklist.md) before building or changing a workflow.
 
 ## Hard rules
+- **Blocked on Alex? Say it first (Alex, 2026-12-11).** If a fix cannot move because of something only Alex can do (sign a connector back in, approve, give access), the first line says what is blocked and the one thing he must do. Never say "my repair session will…" unless a run is actually scheduled or running; when asked "is it fixed?", say if anything is running and when it last ran.
 - Never retry a whole top-up after an import checkpoint failure; reconcile the single failed import.
 - Prefer status checks on an existing job over a new paid run. Record job IDs before retrying.
 - Log full response bodies on 422/invalid-request errors.
