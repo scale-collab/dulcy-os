@@ -169,13 +169,16 @@ export function startMirrorFiles(d: FilesDeps, signal?: AbortSignal): () => void
 }
 
 /** For `cli.js airtable-mirror status`: how many files, how many on the server, size, waiting, failed. */
-export async function filesStatus(db: Db): Promise<{ total: number; saved: number; savedMb: number; waiting: number; failed: number; tooBig: number; errors: { error: string; n: number }[] }> {
+export async function filesStatus(db: Db, now = Date.now()): Promise<{ total: number; saved: number; savedMb: number; queued: number; waiting: number; failed: number; tooBig: number; errors: { error: string; n: number }[] }> {
+  // queued: link still fresh, downloads on the next runs (40 every 2 min). waiting: link expired, comes after the
+  // copy reads that row in full again (big tables: every 2 h or daily).
   const r = (await db.query(
     `SELECT count(*)::int AS total, count(path)::int AS saved, COALESCE(sum(bytes) FILTER (WHERE path IS NOT NULL),0)::bigint AS bytes,
-            count(*) FILTER (WHERE path IS NULL AND error = '')::int AS waiting,
+            count(*) FILTER (WHERE path IS NULL AND error = '' AND url_at > $1)::int AS queued,
+            count(*) FILTER (WHERE path IS NULL AND error = '' AND (url_at IS NULL OR url_at <= $1))::int AS waiting,
             count(*) FILTER (WHERE path IS NULL AND error <> '' AND error NOT LIKE 'over %')::int AS failed,
             count(*) FILTER (WHERE path IS NULL AND error LIKE 'over %')::int AS too_big
-       FROM at_mirror_files`)).rows[0];
+       FROM at_mirror_files`, [new Date(now - FILES.urlFreshMs)])).rows[0];
   const errs = (await db.query(`SELECT regexp_replace(error, '^HTTP ([0-9]+).*', 'HTTP \\1') AS error, count(*)::int AS n FROM at_mirror_files WHERE path IS NULL AND error <> '' GROUP BY 1 ORDER BY 2 DESC LIMIT 5`)).rows;
-  return { total: r.total, saved: r.saved, savedMb: Math.round(Number(r.bytes) / 1048576), waiting: r.waiting, failed: r.failed, tooBig: r.too_big, errors: errs };
+  return { total: r.total, saved: r.saved, savedMb: Math.round(Number(r.bytes) / 1048576), queued: r.queued, waiting: r.waiting, failed: r.failed, tooBig: r.too_big, errors: errs };
 }

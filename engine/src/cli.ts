@@ -196,7 +196,7 @@ async function main() {
         }
         if (rows.length) console.log(`Total: ${rows.length} tables, ${total} rows. Mirror is ${cfg.airtableMirrorOn ? 'on' : 'off (AIRTABLE_MIRROR=off)'}.`);
         const fs = await (await import('./airtable/mirrorFiles.js')).filesStatus(db);
-        console.log(`Files: ${fs.saved} of ${fs.total} on the server (${fs.savedMb} MB), ${fs.waiting} waiting for a fresh link, ${fs.failed} failed${fs.tooBig ? `, ${fs.tooBig} too big` : ''}. Copy is ${cfg.airtableMirrorOn && cfg.airtableMirrorFilesOn ? 'on' : 'off'}.`);
+        console.log(`Files: ${fs.saved} of ${fs.total} on the server (${fs.savedMb} MB), ${fs.queued} downloading next (40 every 2 min), ${fs.waiting} waiting for their table's next full read, ${fs.failed} failed${fs.tooBig ? `, ${fs.tooBig} too big` : ''}. Copy is ${cfg.airtableMirrorOn && cfg.airtableMirrorFilesOn ? 'on' : 'off'}.`);
         for (const e of fs.errors) console.log(`    ${e.n} x ${e.error}`);
       }
     } else if (cmd === 'sheets-share-commenter') {

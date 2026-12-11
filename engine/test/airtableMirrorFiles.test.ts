@@ -68,7 +68,7 @@ test('every attachment in the copy is saved once, named by its attachment ID; a 
   fetched.length = 0;
   const r2 = await run();
   assert.equal(r2.saved, 0); assert.equal(fetched.length, 0);
-  const st = await filesStatus(db);
+  const st = await filesStatus(db, clock);
   assert.deepEqual([st.total, st.saved, st.waiting, st.failed], [2, 2, 0, 0]);
 });
 
@@ -78,8 +78,10 @@ test('a link older than 110 minutes is not tried; it is once the row is read aga
   bodies.set(link(A1), 'x');
   const r = await run();
   assert.equal(r.saved, 0); assert.equal(fetched.length, 0);
-  assert.equal((await filesStatus(db)).waiting, 1);
+  assert.equal((await filesStatus(db, clock)).waiting, 1);
   await row('tblDocs000000001', 'recDOC00000000001', [att(A1, 'a.pdf')], 1);
+  await run({ maxFilesPerRun: 0 });
+  assert.deepEqual([(await filesStatus(db, clock)).queued, (await filesStatus(db, clock)).waiting], [1, 0], 'fresh link: downloading next');
   const r2 = await run();
   assert.equal(r2.saved, 1);
 });
@@ -149,7 +151,7 @@ test('bounded: at most maxFilesPerRun files a run; a file over the size limit is
   const r3 = await run({ maxFilesPerRun: 1 });
   assert.equal(r3.saved, 0);
   assert.ok(!fetched.includes(link(A3)));
-  const st = await filesStatus(db);
+  const st = await filesStatus(db, clock);
   assert.deepEqual([st.saved, st.tooBig], [2, 1]);
 });
 
