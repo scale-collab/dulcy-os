@@ -42,9 +42,12 @@ const PAST = [
 export function listSourceFrom(text: string | null | undefined): { list_source: ListSource; source_opts: SourceOpts | null } {
   const t = String(text ?? '');
   if (!PAST.some((re) => re.test(t))) return { list_source: 'discolike', source_opts: null };
-  const ws = /\b(?:workspaces?|ws)\s*#?\s*(\d+(?:\s*(?:\+|,|&|\band\b|\/)\s*#?\s*\d+)*)/i.exec(t);
-  const workspaces = ws ? [...new Set((ws[1].match(/\d+/g) ?? []).map(Number).filter((n) => n > 0))] : [];
-  const q = /\bquiet\s+(?:for\s+)?(\d+)\s*\+?\s*days?\b/i.exec(t) ?? /\b(\d+)\s*\+?\s*days?\s+(?:quiet|of silence|without a reply|since (?:the|their) last reply)\b/i.exec(t);
+  // Every workspace the brief names, not just the first ("Workspace 66 … workspaces 65 + 66" = 65 and 66).
+  const wsNums = [...t.matchAll(/\b(?:workspaces?|ws)\s*#?\s*(\d+(?:\s*(?:\+|,|&|\band\b|\/)\s*#?\s*\d+)*)/gi)].flatMap((m) => m[1].match(/\d+/g) ?? []);
+  const workspaces = [...new Set(wsNums.map(Number).filter((n) => n > 0))].sort((a, b) => a - b);
+  const q = /\bquiet\s+(?:for\s+)?(\d+)\s*\+?\s*days?\b/i.exec(t) ?? /\b(\d+)\s*\+?\s*days?\s+(?:quiet|of silence|without a reply|since (?:the|their) last reply)\b/i.exec(t)
+    ?? /\b(?:replied|responded|reply|replies)\s+(?:with)?in\s+the\s+(?:last|past)\s+(\d+)\s*days?\b/i.exec(t)
+    ?? /\b(\d+)\s*\+\s*days?\s+ago\b/i.exec(t);
   const quiet_days = q ? Math.max(0, Math.min(3650, Number(q[1]))) : DEFAULT_QUIET_DAYS;
   const all = /\b(?:all|any|every(?:one)?)\s+(?:who\s+)?(?:repl(?:y|ies|ied)|responders|responses)\b/i.test(t) && !/\binterested\b/i.test(t);
   const statuses = all ? [] : INTERESTED_STATUSES;
