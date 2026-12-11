@@ -17,7 +17,7 @@ import { createAirtableClient } from '../providers/airtable.js';
 import { createFrameio, type FrameItem } from '../providers/frameio.js';
 import { createOpenAIClient } from '../providers/openai.js';
 import { createSheetsClient } from '../providers/google.js';
-import { renderStoryImage, saveStoryImage, storyImageUrl, type CropBox } from './storyImage.js';
+import { joinLines, renderStoryImage, saveStoryImage, storyImageUrl, type CropBox } from './storyImage.js';
 import { ALEX_REFERENCE_PHOTO, checkImage, hasFaces, parsePhotoCheck, photoAllowed, photoCheckPrompt, savedCheck, saveCheck, type PhotoCheck } from './storyPhotoCheck.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache } from './content.js';
@@ -28,8 +28,9 @@ import { noDashesDeep } from '../noDashes.js';
 // gpt-5 was retired by OpenAI (404 model_not_found, 2026-12-11): use the model the posts already use.
 export const STORY_MODEL = 'gpt-5.6';
 /** In a sequence's notes once its images have the words placed around the photo, off faces (Alex 2026-12-11). */
-export const LAYOUT_NOTE = 'Words placed around the photos (layout v3).';
-export const LAYOUT_DONE = /layout v3/;
+export const LAYOUT_NOTE = 'Words placed around the photos (layout v4).';
+/** v4 (2026-12-11): faces a hard rule; a sentence never split by an empty line. */
+export const LAYOUT_DONE = /layout v4/;
 /** The approved story photo library (its child folders hold the photos). */
 export const STORY_LIBRARY = '23164113-af93-4cb5-beb6-0f5d6413433d';
 /** Story Frames → Parent Content (not in FR). */
@@ -168,7 +169,7 @@ export function cleanFrame(x: StoryPlanFrame, first: boolean): StoryPlanFrame {
   }
   // The ask already in the words: shown once there, not again as the small line under them.
   if (cta && lines.some((l) => l.trim() && (norm(l) === norm(cta) || (ASK.test(l) && ASK.test(cta))))) cta = '';
-  copy = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  copy = joinLines(lines.join('\n').replace(/\n{3,}/g, '\n\n').trim());
   return { ...x, copy, cta };
 }
 /** Which of a video's stories this is ("… · Story 2" of 3), so each tells a different part of the video. Pure. */
@@ -608,7 +609,10 @@ export const storyLayoutStage: Stage = async (ctx) => {
     done++;
   }
   const notes = s(seq.fields[SQ.notes]);
-  if (!LAYOUT_DONE.test(notes)) await at.update(STORY_SEQ, seqId, { [SQ.notes]: notes.replace(/ ?Finished images:/, ` ${LAYOUT_NOTE} Finished images:`).replace(/^(?!.*layout v3)(.*)$/s, `$1 ${LAYOUT_NOTE}`).slice(0, 1000) });
+  if (!LAYOUT_DONE.test(notes)) {
+    const clean = notes.replace(/ ?Words placed around the photos \(layout v\d+\)\./g, '');
+    await at.update(STORY_SEQ, seqId, { [SQ.notes]: (/Finished images:/.test(clean) ? clean.replace(/ ?Finished images:/, ` ${LAYOUT_NOTE} Finished images:`) : `${clean} ${LAYOUT_NOTE}`).slice(0, 1000) });
+  }
   _resetContentCache();
   return { message: `${done} of ${rows.length} story images placed again`, frames: done };
 };

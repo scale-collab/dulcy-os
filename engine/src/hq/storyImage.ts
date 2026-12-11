@@ -117,6 +117,22 @@ export function spotScore(o: { text: Rect; faces: Rect[]; mean: number; sd: numb
  * never over a face (`faces`, from the photo check, as fractions of the whole photo); `frame` (1, 2, …) moves the
  * preferred spot from slide to slide.
  */
+/**
+ * One sentence stays on one line: a line that does not end a sentence (no . ? ! or …) is joined to the next one, so a
+ * sentence is never split by an empty line (Alex 2026-12-11 drafts: "Would you trust AI" [gap] "to check your campaign
+ * data?"). Lines ending in "..." are kept apart on purpose. Pure.
+ */
+export function joinLines(copy: string): string {
+  const parts = copy.split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+  const out: string[] = [];
+  for (const p of parts) {
+    const prev = out.at(-1);
+    if (prev !== undefined && !/[.?!…:"”')\]]$/.test(prev)) out[out.length - 1] = `${prev} ${p}`;
+    else out.push(p);
+  }
+  return out.join('\n\n');
+}
+
 export async function renderStoryImage(photo: Uint8Array, copy: string, cta = '', crop?: CropBox | null, opts: { faces?: CropBox[] | null; frame?: number } = {}): Promise<Buffer> {
   const upright = await sharp(photo).rotate().toBuffer();
   const meta = await sharp(upright).metadata();
@@ -125,6 +141,7 @@ export async function renderStoryImage(photo: Uint8Array, copy: string, cta = ''
   const pic = await sharp(upright).extract(area).toBuffer();
   const ratio = area.width / area.height;
   const frame = opts.frame ?? 1;
+  copy = joinLines(copy);
   const inner = STORY_W - 2 * 90;
   // Faces in the photo's own pixels (inside the crop), made a third bigger each way: the AI's boxes are rough, and
   // words must never touch a face (Alex 2026-12-11: "shouldn't ever be over faces").

@@ -54,12 +54,12 @@ test('story catch-up: old-writer drafts are written again, oldest date first, 3 
   assert.equal(started.length, 5);
 });
 
-test('story catch-up: v2 sequences not posted yet get their words placed again once (layout v3, Alex 2026-12-11)', async () => {
+test('story catch-up: v2 sequences not posted yet get their words placed again once (layout v4, Alex 2026-12-11)', async () => {
   const V2 = 'Written v9 (Mix day). Finished images: 5 of 5.';
   const rows: Record<string, Record<string, unknown>> = {
     [rec('A')]: seq('A', '2026-12-15', 'Needs Review', V2),
     [rec('B')]: seq('B', '2026-12-14', 'Approved', V2),
-    [rec('DONE')]: seq('DONE', '2026-12-14', 'Needs Review', `${V2} Words placed around the photos (layout v3).`),
+    [rec('DONE')]: seq('DONE', '2026-12-14', 'Needs Review', `${V2} Words placed around the photos (layout v4).`),
     [rec('OLD')]: seq('OLD', '2026-12-14', 'Needs Review'),
     [rec('POSTED')]: seq('POSTED', '2026-12-14', 'Posted', V2),
     [rec('PAST')]: seq('PAST', '2026-12-01', 'Needs Review', V2),
