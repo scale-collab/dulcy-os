@@ -154,7 +154,7 @@ export async function planWeek(d: WeekDeps, monday: string): Promise<{ seqs: str
 }
 
 /** The card is waiting while any of the week's sequences is still being written. */
-const writing = (x: WeekSeq) => x.status === 'Generating' || (x.status === 'Needs Review' && !/^Written v6/.test(x.notes)); // an older draft waits for the catch-up rewrite
+const writing = (x: WeekSeq) => x.status === 'Generating' || (x.status === 'Needs Review' && !/^Written v7/.test(x.notes)); // an older draft waits for the catch-up rewrite
 
 /**
  * One pass (every 5 minutes): from Friday 6 PM plan next week once; when the week is written, post its card; while

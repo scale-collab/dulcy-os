@@ -73,6 +73,7 @@ export const STORY_STYLE = [
   '• Show proof, don\'t claim it: only real numbers and results from the source. Calm and sure, never bragging; no money or lifestyle claims the source does not give.',
   '• Mix the length: some frames are ONE short line and let the photo talk ("Bought him some new gear." "life is incredible."); others carry 3 to 5 lines.',
   '• A client or project win in three short lines: what they did, what happened, the result with its number and timeframe (only when the source gives all of it; no names unless the source names them). A ✅ / ❌ list is fine ("❌ No retainers\\n❌ No guesswork\\n✅ Paid up front").',
+  '• Two more frame kinds when the source has the facts: the funnel in numbers, one step per line with its count ("Emails sent: 12,000\\n\\nReplies: 240\\n\\nCalls booked: 31"); and a building update, a short numbered list of what was built or changed, then what comes next.',
   '• Alexander\'s side: plain simple words, warm, like he talks to a friend who runs a business. No big words, no motivational quotes.',
 ].join('\n');
 
@@ -535,7 +536,7 @@ export const contentStoryStage: Stage = async (ctx) => {
         }
       } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v6 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v7 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {
