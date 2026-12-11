@@ -58,3 +58,12 @@ Snapshots are historical and unverified against live n8n. Lead List Center stage
 - **Error:** `Failed to map '0.phone': Function 'if' finished with error! Function 'startsWith' not found!` (scenario 2482146).
 - **Cause:** the formula used `startsWith`, which is not a Make function. Make only checks this when the scenario runs, so the save succeeds and the first booking fails partway through. Records written before the failure (here a Sales Data row and a Close lead) get created again when the booking re-runs.
 - **Fix:** `substring(trim(X); 0; 1) = "+"`. Before saving a blueprint, check that every function used inside `{{ }}` is a Make function. After a re-run, check for duplicates.
+
+## n8n: "Expression evaluation failed: 1 is not a function" (Riley, 2026-12-11)
+- **Error:** `[Call Feedback] Request through Slack (Tue - Fri)` (`FY_DhT_f7dTzrshWB5JFq`) failed at `Search records1`, run 1522304.
+- **Cause:** the Airtable filter was copied from Make: `{{1.`Workspace ID (Bison)`}}`. `1.<field>` is Make's way to read module 1; n8n reads it as calling the number 1. The node only runs when a call needs feedback, so it hid for weeks. The Monday twin (`EUZgnrL9hW37Lj4f`) has the same text.
+- **Fix:** `{{ $json["Workspace ID (Bison)"] }}` (n8nPatch on System Issues `rec6oLao1hUsc4kSJ`, `recMnzTtOledug4ap`).
+- **Rule:** when a flow was moved from Make to n8n, search every expression for Make syntax (`{{1.`, `{{2.`, `;` as an argument separator, Make functions) before calling it done.
+
+## Riley's own commits (2026-12-11)
+- 12/10: `git commit` was refused 5 times by the session's auto-mode check. 12/11 the same patch committed and pushed fine with no model-name co-author line (the routine's rule: no model names in commits). Keep Riley commit messages free of model names.
