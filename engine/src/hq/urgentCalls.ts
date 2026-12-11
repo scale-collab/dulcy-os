@@ -271,7 +271,7 @@ export const same = (a: string, b: string) => { const x = Buffer.from(a), y = Bu
 /** Text to speech for one call (default: OpenAI, the agent's voice and phone-call instructions; tests pass a fake). */
 export type CallTts = (text: string, agent: AgentName) => Promise<Uint8Array>;
 export function defaultTts(cfg: Config, fetchImpl?: typeof fetch): CallTts {
-  const v = voiceProvider(cfg, fetchImpl);
+  const v = voiceProvider(cfg, fetchImpl, 'urgent calls');
   return (text, agent) => v.speech(text, cfg.openAiTtsModel, voiceFor(cfg, agent), callStyle(agent));
 }
 const audioKey = (cfg: Pick<Config, 'engineSecret'>) => createHash('sha256').update(`urgent-audio:${cfg.engineSecret}`).digest();

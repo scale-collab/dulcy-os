@@ -51,6 +51,7 @@ export const ACTION_REVISE: Record<string, { way: ReviseWay; inPlace: boolean; h
   'Apply Reply Settings': { way: 'settings', inPlace: false, how: 'the replier settings round with the notes; a new card' },
   'Apply Riley Fix': { way: 'routine', inPlace: false, how: 'Riley re-plans the n8n patch from live n8n and posts the card' },
   'Switch Off n8n Workflows': { way: 'routine', inPlace: false, how: 'Riley re-plans the workflow list from live n8n' },
+  'Apply Make Change': { way: 'routine', inPlace: false, how: 'Riley re-reads the Make scenario and proposes a new card (propose_make_change)' },
   'Send PPC Invoice': { way: 'routine', inPlace: false, how: 'Ledger redoes the billing run (a new Xero draft: money)' },
   'Mark PPC Invoice Paid': { way: 'routine', inPlace: false, how: 'Ledger redoes the billing run (money)' },
   'Send Reply': { way: 'reply', inPlace: true, how: 'the reply text is edited on the card' },

@@ -235,7 +235,7 @@ function deps(ctx: Parameters<Stage>[0]) {
   return {
     at: createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }),
     frame: createFrameio(ctx.db, cfg),
-    ai: createOpenAIClient({ apiKey: cfg.openAiApiKey, model: MODEL, baseUrl: cfg.openAiBaseUrl }),
+    ai: createOpenAIClient({ tag: { agent: 'Sienna', job: 'thumbnail' }, apiKey: cfg.openAiApiKey, model: MODEL, baseUrl: cfg.openAiBaseUrl }),
   };
 }
 async function download(url: string, label: string, cap = 20 * 1024 * 1024): Promise<{ bytes: Uint8Array; mime: string }> {
@@ -362,7 +362,7 @@ export const contentYoutubeDetailsStage: Stage = async (ctx) => {
       const answer = await ctx.paid({
         callKey: 'details', provider: 'openai', units: 1,
         run: () => ai.responses({ model: MODEL, input: youtubePrompt(channel, topic, src.text, src.kind), // no web search (2026-12-09: it added facts not in the video)
-          text: { format: { type: 'json_schema', name: 'youtube_metadata', strict: true, schema: { type: 'object', properties: { title: { type: 'string' }, bridgeSentence: { type: 'string' }, summary: { type: 'string' } }, required: ['title', 'bridgeSentence', 'summary'], additionalProperties: false } } } }, 300_000),
+          text: { format: { type: 'json_schema', name: 'youtube_metadata', strict: true, schema: { type: 'object', properties: { title: { type: 'string' }, bridgeSentence: { type: 'string' }, summary: { type: 'string' } }, required: ['title', 'bridgeSentence', 'summary'], additionalProperties: false } } } }, 300_000, 'YouTube details'),
         dryRunResult: () => ({}),
       });
       const j = youtubeJson(answer);

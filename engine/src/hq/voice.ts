@@ -31,8 +31,9 @@ export interface VoiceProvider {
   speechStream(text: string, model: string, voice: string, instructions: string | undefined, onBytes: (b: Uint8Array) => void, signal?: AbortSignal): Promise<void>;
 }
 
-export function voiceProvider(cfg: Config, fetchImpl?: typeof fetch): VoiceProvider {
-  return createOpenAIClient({ apiKey: cfg.openAiApiKey, model: cfg.openAiModel, baseUrl: cfg.openAiBaseUrl, fetchImpl, timeoutMs: 60_000 });
+export function voiceProvider(cfg: Config, fetchImpl?: typeof fetch, job = 'HQ talk'): VoiceProvider {
+  // AI spend (2026-12-11): voice calls are recorded too (seconds heard, characters spoken).
+  return createOpenAIClient({ tag: { agent: 'HQ voice', job }, apiKey: cfg.openAiApiKey, model: cfg.openAiModel, baseUrl: cfg.openAiBaseUrl, fetchImpl, timeoutMs: 60_000 });
 }
 
 /**

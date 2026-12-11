@@ -87,7 +87,7 @@ async function contactProfile(ctx: JobContext, listId: string, input: ContactsIn
   if (prior && priorKey === personaKey) return prior.profile as ContactProfile;
   const count = (key: keyof Contact) => first.reduce<Record<string, number>>((m, c) => { const v = String(c[key] ?? '').trim(); if (v) m[v] = (m[v] ?? 0) + 1; return m; }, {});
   const titles = count('title'), departments = count('department');
-  const ai = createOpenAIClient({ apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiModel, baseUrl: ctx.cfg.openAiBaseUrl });
+  const ai = createOpenAIClient({ tag: { agent: 'Scout', job: 'contact profile' }, apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiModel, baseUrl: ctx.cfg.openAiBaseUrl });
   let profile: ContactProfile;
   if (!ai.configured || !input.personaDna) profile = { ...codeContactProfile(input.personaDna), notes: ai.configured ? 'no persona given: default decision-maker titles' : 'no OpenAI key: code-only contact profile' };
   else {

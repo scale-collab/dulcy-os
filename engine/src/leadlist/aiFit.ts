@@ -153,7 +153,7 @@ export function fitAsker(cfg: Config): { ask: Ask; model: string } | null {
     };
   }
   if (cfg.openAiApiKey) {
-    const ai = createOpenAIClient({ apiKey: cfg.openAiApiKey, model: cfg.openAiModel, baseUrl: cfg.openAiBaseUrl });
+    const ai = createOpenAIClient({ tag: { agent: 'Scout', job: 'company fit' }, apiKey: cfg.openAiApiKey, model: cfg.openAiModel, baseUrl: cfg.openAiBaseUrl });
     return { model: cfg.openAiModel, ask: (user) => ai.json(FIT_SYSTEM, user) };
   }
   return null;

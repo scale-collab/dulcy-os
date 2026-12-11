@@ -2,7 +2,7 @@
 // edits anything. Everything comes from Xero, which already holds every Mercury bucket, all four
 // cards and the payment processors (see company/finance-structure.md).
 //   • ledger.report: Saturday money report in Slack (buckets vs Profit First %, spend vs the 40%
-//     OPEX cap, the engine's AI (Claude API) spend by agent, late invoices, bills due, books health, next 14th/28th payout).
+//     OPEX cap, the engine's AI (Claude + OpenAI API) spend by agent, late invoices, bills due, books health, next 14th/28th payout).
 //   • ledger.check: a purchase or invoice question posted in the check channel gets a ✅ / ⚠️ / ❌
 //     reply in its thread, with this month's OPEX room before and after.
 // The numbers and the verdict are plain code (exact, no AI guesses).
@@ -43,7 +43,7 @@ export interface LedgerData {
   live?: Live;
   /** Mercury lines Ledger asked Alex about and are still open. */
   openAsks?: number;
-  /** The engine's own Claude API spend (hq/aiSpend.ts, Alex 2026-12-04). */
+  /** The engine's own Claude and OpenAI API spend (hq/aiSpend.ts, Alex 2026-12-04; OpenAI 2026-12-11). */
   ai?: AiSpend;
   errors: string[];
 }

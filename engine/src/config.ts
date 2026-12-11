@@ -287,6 +287,11 @@ export interface Config {
   makeBaseUrl: string;
   makeTeamId: string;
   /**
+   * AI spend daily alert (Alex 2026-12-11): when today's (ET) Claude + OpenAI spend passes this many dollars, Ledger
+   * posts ONE report in HQ that day (hq/aiSpend.ts). AI_SPEND_ALERT_USD, default 40; 0 = off. Never a call or a text.
+   */
+  aiSpendAlertUsd: number;
+  /**
    * Content Center in the engine (Alex 2026-12-07: "move this in the engine now same for the whole content center").
    * CONTENT_ENGINE=on: HQ's Sync Frame.io / Edit full video / Create short clips / Check clip status run as engine jobs
    * (hq/contentJobs.ts) instead of the n8n workflows. Off (default) = the n8n path, unchanged.
@@ -873,6 +878,7 @@ export function loadConfig(env = process.env): Config {
     makeApiToken: (env.MAKE_API_TOKEN ?? '').trim(),
     makeBaseUrl: ((env.MAKE_BASE_URL ?? '').trim() || 'https://us1.make.com/api/v2').replace(/\/+$/, ''),
     makeTeamId: (env.MAKE_TEAM_ID ?? '').trim().replace(/\D/g, '') || '629049',
+    aiSpendAlertUsd: Math.max(0, num('AI_SPEND_ALERT_USD', 40, env)),
     contentEngine: (env.CONTENT_ENGINE || 'off').trim().toLowerCase() === 'on',
     contentAutopilot: (env.CONTENT_AUTOPILOT || 'on').trim().toLowerCase() !== 'off',
     igUserId: (env.IG_USER_ID || '').trim() || undefined,
