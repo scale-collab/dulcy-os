@@ -61,6 +61,20 @@ export const DAY_TYPES: Readonly<Record<number, { type: string; how: string }>> 
   0: { type: 'Educational + talking head', how: 'Teach one clear idea. Frame 2 is a short line Alexander says to camera (role Personal / BTS, starts with "Talking head:").' },
 };
 /**
+ * How the stories sound and read (Alex 2026-12-11, 16 screenshots of his coaches' stories: "understand the format,
+ * layout, speaking style... combine his speaking style with mine to create whatever is in the middle of the two").
+ * Full notes: skills/sienna-social-content/references/story-style.md.
+ */
+export const STORY_STYLE = [
+  'STYLE (his coaches\' stories mixed with Alexander\'s own voice):',
+  '• One story told across the frames, like a short diary: set the scene, what happened, the proof, the lesson. A frame may end with "..." and the next one pick it up.',
+  '• Every sentence on its own line with an empty line between lines (write "\\n\\n" between them). Short statements, first person, casual like a text message; starting a line in lowercase is fine.',
+  '• Moves that work: set the scene ("Monday morning." "after a long week of building this..."; never invent a place, trip or event); stacked short lines ("Good food.\\n\\nGood people.\\n\\nGood talks."); a contrast ("Most people think this is impressive.\\n\\nBut the real question is: can you do it every month?"); say the viewer\'s problem back to them ("Your service is great.\\n\\nYou care about your clients.\\n\\nBut you never know where the next client comes from."); a real number said plainly ("One offer.\\n\\nOne list.").',
+  '• Show proof, don\'t claim it: only real numbers and results from the source. Calm and sure, never bragging; no money or lifestyle claims the source does not give.',
+  '• Alexander\'s side: plain simple words, warm, like he talks to a friend who runs a business. No big words, no motivational quotes.',
+].join('\n');
+
+/**
  * The call to action of each day, as the SOP says ("When and what type of story sequences to post": only Saturday is
  * "Credibility + CTA"; Alex 2026-12-11: "Follow the SOP"). Saturday asks for one thing: the video's free guide in plain
  * words with its own keyword (never "GUIDE"), or Dulcy's offer (DM CALLS) when there is no guide. Every other day has no
@@ -90,7 +104,8 @@ export function storyPrompt(o: { count: number; mode: string; framework: string;
     'The sequence does NOT have to be about the video below: the video is material to draw ideas, lessons and facts from. Write what fits today\'s story type for business owners who want more sales calls.',
     ...(o.recent?.length ? [`Already covered in the last 4 weeks and this week (newest first): ${o.recent.join(' | ')}. Do not repeat these topics or angles: find a new one.`] : []),
     'FRAME 1 opens a conversation (the SOP: the first story gets the most views). Usually a poll question with two short answers people reply with ("Quick poll: do you write your own cold emails? Reply YES or NO"), or a real question ("If you\'re struggling with cold email right now, what\'s the #1 thing?"), or an invite to DM questions about the topic. Never silly. Role "Hook / Poll", interactive element "Question".',
-    'Follow these rules: at most 25 words a frame, 1 or 2 short sentences (at most 3 short "•" lines); simple words a 10 year old understands, said the way Alexander talks to a friend; no long titles in quotes; no AI-sounding hype; do not hard sell unless mode is Promotional.',
+    'Follow these rules: at most 35 words a frame, 2 to 5 short lines; simple words a 10 year old understands, said the way Alexander talks to a friend; no long titles in quotes; no AI-sounding hype; do not hard sell unless mode is Promotional.',
+    STORY_STYLE,
     'NO DASHES, EVER (Alex): never write a long dash, a short dash or " - " between words, and never start a line with "-". Use a full stop or a comma.',
     cta.kind === 'none' ? 'Frame 1\'s "cta" is how to answer the question. Every other frame\'s "cta" is empty: no call to action today.' : 'Frame 1\'s "cta" is how to answer the question. The middle frames\' "cta" is empty. Only the last frame carries the call to action below.',
     'TRUTH RULE: use only facts, numbers, results, examples and stories that are in the source material below. Never invent a number, percentage, result, client, timeframe, price, guarantee or offer (no "$0", "pay nothing", "17 meetings" unless the source says it). If the source has no number for a point, make the point without a number.',
@@ -518,7 +533,7 @@ export const contentStoryStage: Stage = async (ctx) => {
         }
       } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v4 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v5 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {

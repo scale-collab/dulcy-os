@@ -192,8 +192,10 @@ export function scaledQuota(quota: Record<string, number>, count: number): Recor
   return Object.fromEntries(Object.entries(quota).map(([c, n]) => [c, Math.max(1, Math.round((n * Math.min(count, 60)) / total))]));
 }
 
-/** Ideas per channel: the videos it needs that week plus 1 spare (Alex 2026-12-06: "come to me with 3-4 ideas, I pick 2-3"; main 3, Raw 5). */
-export const ideaQuota = (perWeek: number) => perWeek + 1;
+/** Ideas per channel: the videos it needs that week plus 2 spares (Alex 2026-12-11: "give like 4 ideas for the main
+ *  channel and maybe like 6 ideas for the raw channel at least... if I had 5 ideas and I didn't like 2 of them, I'm gonna
+ *  be short-handed"; main 4, Raw 6; was plus 1). */
+export const ideaQuota = (perWeek: number) => perWeek + 2;
 
 /** A prospect's reply with no name, company, email, phone, link or signature (content examples are shown on screen). */
 export function anonymizeReply(text: string, name = '', company = ''): string {
