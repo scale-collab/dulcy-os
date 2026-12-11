@@ -17,13 +17,16 @@ import { LAYOUT_DONE } from './contentStoryJob.js';
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();
 export const MAX_REDO = 3;
 export const NEW_WRITER = /^Written v8/;
+/** The error a retired AI model gives. */
+export const MODEL_GONE = /model_not_found|has been deprecated/i;
 
 /** The sequences to write again, oldest date first. */
 export async function oldStories(at: Pick<HqAirtable, 'list'>, today: string): Promise<string[]> {
-  const rows = await at.list(STORY_SEQ, 'TRUE()', [SQ.name, SQ.date, SQ.channel, SQ.status, SQ.notes, SQ.approve, SQ.frameLinks], 2000);
+  const rows = await at.list(STORY_SEQ, 'TRUE()', [SQ.name, SQ.date, SQ.channel, SQ.status, SQ.notes, SQ.approve, SQ.frameLinks, SQ.error], 2000);
   return rows
     .filter((r) => s(r.fields[SQ.channel]) === STORY_CHANNEL && !/^(live )?test\b|\btest$/i.test(s(r.fields[SQ.name])))
-    .filter((r) => ['Needs Review', 'Needs Changes'].includes(s(r.fields[SQ.status])) && !r.fields[SQ.approve])
+    // A rewrite that failed only because the AI model was retired is tried again (2026-12-11: gpt-5 retired mid-rewrite).
+    .filter((r) => (['Needs Review', 'Needs Changes'].includes(s(r.fields[SQ.status])) || (s(r.fields[SQ.status]) === 'Failed' && MODEL_GONE.test(s(r.fields[SQ.error])))) && !r.fields[SQ.approve])
     .filter((r) => !NEW_WRITER.test(s(r.fields[SQ.notes])) && s(r.fields[SQ.date]).slice(0, 10) >= today)
     .sort((a, b) => s(a.fields[SQ.date]).localeCompare(s(b.fields[SQ.date])))
     .map((r) => r.id);

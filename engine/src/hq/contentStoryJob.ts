@@ -25,7 +25,8 @@ import { FRAME_PROJECT } from './contentJobs.js';
 import { CF_STORIES, FR, SQ, STORY_FRAMES, STORY_SEQ } from './contentStories.js';
 import { noDashesDeep } from '../noDashes.js';
 
-export const STORY_MODEL = 'gpt-5';
+// gpt-5 was retired by OpenAI (404 model_not_found, 2026-12-11): use the model the posts already use.
+export const STORY_MODEL = 'gpt-5.6';
 /** In a sequence's notes once its images have the words placed around the photo, off faces (Alex 2026-12-11). */
 export const LAYOUT_NOTE = 'Words placed around the photos (layout v3).';
 export const LAYOUT_DONE = /layout v3/;

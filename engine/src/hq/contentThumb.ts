@@ -25,7 +25,7 @@ export const PORTRAIT_FOLDER = 'babeb2da-2b6a-48ab-9b54-292835c62fa0';
 export const STYLE_FOLDER = '1b47ca7f-102b-41cd-8e3c-22c8b3c3867f';
 export const REQUIRED_STYLE = '8843b455-1097-4b05-9e2a-02d8e72cde45'; // PORTFOLIO.jpg, always style reference #1
 export const MAIN_STYLE = 'dcf00e9d-ee3a-41a7-9364-39a7254a2aff'; // MAIN-PAST-THUMBNAILS.jpg: Alex's own past Main thumbnails (2026-12-09)
-export const MODEL = 'gpt-5';
+export const MODEL = 'gpt-5.6'; // gpt-5 retired by OpenAI 2026-12-11
 const IMAGE_TOOL = { type: 'image_generation', model: 'gpt-image-2', size: '1536x864', quality: 'high', output_format: 'png' };
 const READ = [CF.title, CF.description, CF.script, CF.notes, CF.channel, CF.transcript, CF.ytTitle, XF.finalFolderUrl, XF.finalAssetUrl, XF.thumbnailStatus, XF.finalThumbnailUrl, XF.youtubeUrl, XF.youtubePublishedAt,
   XF.publishingStatus, TF.videoId, TF.previousThumb, TF.revisionText, TF.revisionId, TF.chapters];
