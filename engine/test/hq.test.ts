@@ -662,13 +662,18 @@ test('chat: Ada asks Atlas (saved as its own thread); cost guard stops the tool 
   assert.equal(lth.body.thread.messages[0].text, long, 'the whole question reached Scribe');
   assert.match(lr.body.reply.tools[1].note, /question too long \(20001 characters, max 20000\)/);
 
-  // A model that keeps calling tools is cut off after HQ_CHAT_MAX_ROUNDS (4): the last call has no tools.
+  // Alex 2026-12-11 ("All agents need to be able to be smart"): no small look-up cap. An agent may investigate for 12+
+  // rounds (the old owner cap) and keeps its tools; only a model that never stops is cut off after HQ_CHAT_MAX_ROUNDS
+  // (40, the one runaway guard): the last call has no tools.
   modelCalls = [];
-  script = Array.from({ length: 10 }, (_, i) => () => (i < 4 ? { content: [{ type: 'tool_use', id: `x${i}`, name: 'engine_jobs', input: {} }], stop_reason: 'tool_use' } : { content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' }));
+  const keepLooking = () => (modelCalls.at(-1)!.tools.length ? { content: [{ type: 'tool_use', id: `x${modelCalls.length}`, name: 'engine_jobs', input: {} }], stop_reason: 'tool_use' } : { content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' });
+  script = Array.from({ length: 60 }, () => keepLooking);
   const g = await call('POST', '/hq/api/chat', { body: { agent: 'Riley', message: 'loop' }, cookie });
   assert.equal(g.status, 200);
-  assert.equal(modelCalls.length, 5);
+  assert.equal(modelCalls.length, 41, '40 look-up rounds, then one answer without tools');
+  assert.ok(modelCalls.slice(0, 40).every((c) => c.tools.includes('engine_jobs')), 'tools stay on for all 40 rounds (was 4, owner 12)');
   assert.deepEqual(modelCalls.at(-1)!.tools, []);
+  assert.equal(g.body.reply.tools.length, 40);
 });
 
 // ---------- agent tasks ----------
