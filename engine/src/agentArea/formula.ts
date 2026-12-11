@@ -171,6 +171,8 @@ function fieldVal(f: AreaField, row: Row, ctx: EvalCtx): Val {
   if (f.type === 'formula' && f.volatile && f.formula) return evaluate(parsedFormula(f.formula), row, ctx);
   const raw = row.fields[f.id];
   if (raw === undefined || raw === null || raw === '') return null;
+  // A rich-text cell someone cleared keeps a lone line break ("\n"); Airtable's formulas count it as empty (seen 2026-12-11).
+  if (f.type === 'richText' && typeof raw === 'string' && /^\n*$/.test(raw)) return null;
   switch (f.type) {
     case 'number': case 'percent': case 'currency': return typeof raw === 'number' ? raw : Number(raw);
     case 'dateTime': case 'date': case 'lastModifiedTime': case 'createdTime': return toDate(String(raw));
@@ -382,7 +384,8 @@ function one(n: Node, table: AreaTable, now: Date, params: unknown[], st: { exac
       if (!f || !texty(f)) return null;
       // Field IDs come from the fixed spec (checked below), so they go in the SQL as written: the expression indexes apply.
       const col = `(fields->>'${safeId(f.id)}')`;
-      if (lit.v === '') return n.op === '=' ? `coalesce(${col},'') = ''` : `coalesce(${col},'') <> ''`;
+      const val = f.type === 'richText' ? `btrim(coalesce(${col},''), E'\\n')` : `coalesce(${col},'')`; // a cleared rich-text cell is "\n"
+      if (lit.v === '') return n.op === '=' ? `${val} = ''` : `${val} <> ''`;
       return n.op === '=' ? `${col} = ${p(lit.v)}` : `coalesce(${col},'') <> ${p(lit.v)}`;
     }
     const isRid = (x: Node) => x.k === 'call' && x.fn === 'RECORD_ID';

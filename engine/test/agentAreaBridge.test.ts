@@ -6,7 +6,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPool, migrate, type Db } from '../src/db/pool.js';
 import { createAirtableClient } from '../src/providers/airtable.js';
-import { parse, matches, type Row } from '../src/agentArea/formula.js';
+import { parse, matches, pushdown, type Row } from '../src/agentArea/formula.js';
 import { AREA_BY_KEY } from '../src/agentArea/spec.js';
 import { AreaStore, setAgentArea } from '../src/agentArea/store.js';
 import { checkFormulas, moveTable, moveBack, checkTable, areaStatus } from '../src/agentArea/move.js';
@@ -237,4 +237,17 @@ test('check: a formula Airtable does not answer is retried, then shown as ERROR;
   assert.equal(r.lines.filter((l) => l.error).length, 1);
   assert.equal(seen.length, (await checkFormulas('emails')).length, 'every formula ran and was shown');
   assert.match(r.message, /could not be read from Airtable/);
+});
+
+test('a cleared rich-text cell ("\\n") is empty, as Airtable counts it (seen 2026-12-11: 11 Latest Reply rows)', () => {
+  const t = AREA_BY_KEY.get('emails')!;
+  const row = (v: string): Row => ({ id: 'rec1', createdTime: new Date(), modifiedAt: new Date(), fields: { fldjG76LvUTv60Pzj: v } });
+  const notEmpty = parse(`{Latest Reply}!=''`), empty = parse(`{Latest Reply}=''`);
+  const ctx = { table: t, now: new Date() };
+  assert.equal(matches(notEmpty, row('\n'), ctx), false);
+  assert.equal(matches(empty, row('\n'), ctx), true);
+  assert.equal(matches(notEmpty, row('Tuesday works.\n'), ctx), true);
+  const params: unknown[] = [];
+  const sql = pushdown(notEmpty, t, new Date(), params).where.join(' ');
+  assert.match(sql, /btrim\(coalesce\(\(fields->>'fldjG76LvUTv60Pzj'\),''\), E'\\n'\) <> ''/);
 });

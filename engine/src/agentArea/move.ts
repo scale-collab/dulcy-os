@@ -222,7 +222,8 @@ export async function checkTable(db: Db, at: RawAt, key: string, now = new Date(
       for (const r of rows) await store.putCopied(t.id, { id: r.rec_id, fields: r.fields ?? {}, createdTime: r.created_time ? new Date(r.created_time).toISOString() : undefined }, 'airtable', true);
     }
     for (const q of await checkFormulas(t.key)) {
-      const max = t.bridge ? 10_000 : 1000; // Emails formulas can match thousands of its 42k rows
+      // Emails formulas can match thousands of its 42k rows: read them all, or two different first-10,000s get compared.
+      const max = t.bridge ? 50_000 : 1000;
       // Airtable can be slow on a big table: a formula it does not answer is tried again, then shown as ERROR (the
       // check goes on with the next one instead of stopping).
       let a: { id: string }[] | null = null; let err = '';
