@@ -708,3 +708,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: HQ chat only lets go of the bottom when Alex scrolls (wheel, touch, keys, scrollbar). Why: Cole's chat kept opening part-way up with "New messages" because its cards moved the page.
 - 2026-12-11: Phone chat box is compact: Talk is icon only, placeholder "Reply…", tighter buttons. Why: Alex wanted more room at the bottom on a phone.
 - 2026-12-11: Airtable move: build steps 2-5 in Postgres first; HQ keeps reading Airtable and switches over slowly, part by part, only after the build is confirmed. Step 1 done: 57 tables, 93,698 rows, 551 files (202 MB). Why: Alex.
+- 2026-12-11: Airtable move step 2 ("agent area") = Decisions, Activity Log, System Issues and Dulcy Reply Agent Events; these 4 tables move fully to Postgres. Tasks is not in step 2. Why: Alex defined the scope (it was not written down).
