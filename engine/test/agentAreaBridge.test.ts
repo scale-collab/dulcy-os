@@ -221,3 +221,20 @@ test('check emails: the engine\'s formulas give the same rows on the Postgres co
   assert.equal(r.ok, true, r.message + JSON.stringify(r.lines.filter((l) => l.airtable !== l.postgres)));
   assert.equal(r.lines.length, (await checkFormulas('emails')).length);
 });
+
+test('check: a formula Airtable does not answer is retried, then shown as ERROR; the others still run', { skip }, async () => {
+  const at = new FakeAt(E);
+  at.add(rec(1), { [F.status]: 'Interested', [F.state]: 'Needs Approval' }, new Date());
+  await mirror(E, [{ id: rec(1), fields: at.rows.get(rec(1))!.fields }]);
+  let calls = 0;
+  const flaky = Object.assign(Object.create(Object.getPrototypeOf(at)), at, {
+    list: async (...a: any[]) => { if (String(a[1]).startsWith(`{Dulcy Reply Agent State}='Needs Approval'`)) { calls++; throw new Error('Database: network error or timeout'); } return (at.list as any)(...a); },
+  });
+  const seen: string[] = [];
+  const r = await checkTable(db, flaky, 'emails', new Date(), { log: (l) => seen.push(l.formula), tries: 2, retryWaitMs: 1 });
+  assert.equal(calls, 2, 'tried twice');
+  assert.equal(r.ok, false);
+  assert.equal(r.lines.filter((l) => l.error).length, 1);
+  assert.equal(seen.length, (await checkFormulas('emails')).length, 'every formula ran and was shown');
+  assert.match(r.message, /could not be read from Airtable/);
+});

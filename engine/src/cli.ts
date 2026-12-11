@@ -213,17 +213,20 @@ async function main() {
       const { createAirtableClient } = await import('./providers/airtable.js');
       const raw = () => {
         if (!cfg.airtableApiKey) throw new Error('AIRTABLE_API_KEY is not set on this server');
-        return createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl, route: false });
+        // 2 minutes a request: Emails formulas on 42k rows can take Airtable longer than the usual 30 s.
+        return createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl, route: false, timeoutMs: 120_000 });
       };
       const sub = args[0] ?? 'status'; const which = String(args[1] ?? '');
       if (sub === 'check') {
-        const r = await mv.checkTable(db, raw(), which);
-        for (const l of r.lines) {
+        const show = (l: import('./agentArea/move.js').CheckLine) => {
+          if (l.error) { console.log(`ERROR Airtable    ?  Postgres ${String(l.postgres).padStart(4)}  ${l.formula}\n      ${l.error}`); return; }
           const same = !l.onlyAirtable.length && !l.onlyPostgres.length && l.orderSame !== false;
           console.log(`${same ? 'SAME' : 'DIFF'}  Airtable ${String(l.airtable).padStart(4)}  Postgres ${String(l.postgres).padStart(4)}  ${l.formula}${l.orderSame === false ? '  (order differs)' : ''}`);
           if (l.onlyAirtable.length) console.log(`      only in Airtable: ${l.onlyAirtable.join(' ')}`);
           if (l.onlyPostgres.length) console.log(`      only in Postgres: ${l.onlyPostgres.join(' ')}`);
-        }
+        };
+        console.log(`Checking ${which}: one line per formula as it finishes (big tables take a few minutes)…`);
+        const r = await mv.checkTable(db, raw(), which, new Date(), { log: show });
         console.log(r.message);
         if (!r.ok) process.exitCode = 1;
       } else if (sub === 'move' || sub === 'back') {
