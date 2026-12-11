@@ -59,6 +59,8 @@ interface BuildInput {
 
 function readInput(raw: Record<string, unknown>): BuildInput {
   const i = raw as unknown as BuildInput;
+  // Only a record id (queued directly, not by the Build Campaign press): say so instead of "name is required" (Riley, 2026-12-10).
+  if (!i.name && !i.workspace && !i.source && typeof (raw as { campaignRecordId?: unknown }).campaignRecordId === 'string') throw new PermanentError('input has only campaignRecordId: this job was queued directly. Press Build Campaign on the campaign (the bridge builds the full input). Nothing was changed.');
   if (!i.name || typeof i.name !== 'string') throw new PermanentError('input.name (the EmailBison campaign name) is required');
   if (!i.workspace) throw new PermanentError('input.workspace is required');
   if (i.outputType !== 'direct' && i.outputType !== 'generic') throw new PermanentError('input.outputType must be "direct" or "generic"');

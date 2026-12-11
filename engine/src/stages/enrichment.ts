@@ -27,6 +27,10 @@ import { LEAD_LIST_FIELDS } from '../leadlist/legacy/fieldNames.js';
 interface Project { id: string; fields: Record<string, unknown> }
 interface EnrichInput { project: Project; companyTab?: string }
 
+/** A job queued with only the Lead List id (no fields) fails the old prompt/sheet checks with a misleading message (Riley, 2026-12-10). */
+export const ID_ONLY_LIST = 'input.project has only the Lead List id, no fields: this job was queued directly. Press the button on the Lead List (the bridge loads the record). Nothing was run.';
+export const hasListFields = (p: { fields?: unknown }) => !!p.fields && typeof p.fields === 'object' && Object.keys(p.fields as object).length > 0;
+
 export const N8N_ONLY_ENRICHMENT = new Set(['rechmwZZ0DCPVKLMT', 'rec468aQaOEYtdYL3', 'rec6zH7MNS1g2DMcE']);
 const POLL_MS = 30_000;
 const MAX_WAIT_MS = 6 * 60 * 60_000;
@@ -150,6 +154,7 @@ export const enrichPromptStage: Stage = async (ctx) => {
 export const enrichRunStage: Stage = async (ctx) => {
   const input = ctx.job.input as unknown as EnrichInput;
   if (!input?.project?.id) throw new PermanentError('input.project (the Lead List record by field name) is required');
+  if (!hasListFields(input.project)) throw new PermanentError(ID_ONLY_LIST);
   if (N8N_ONLY_ENRICHMENT.has(input.project.id)) throw new PermanentError('this list uses a client-specific enrichment that only exists in n8n; run it from the regular Lead List Center');
   const node = legacy(R);
   const sheets = createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl });

@@ -19,6 +19,7 @@
 // No paid calls. Dry run: analysis only (and what the engine would fix), nothing written.
 import type { Stage } from './index.js';
 import { PermanentError } from '../errors.js';
+import { ID_ONLY_LIST, hasListFields } from './enrichment.js';
 import { columnLetter, createSheetsClient, type SheetsClient } from '../providers/google.js';
 import { QA_NODES as N } from '../leadlist/legacy/qaNodes.js';
 import { runNode, type Items } from '../leadlist/legacy/runNode.js';
@@ -191,6 +192,7 @@ async function writeFix(ctx: Ctx, sheets: SheetsClient, sheetId: string, fix: { 
 export const automatedQaStage: Stage = async (ctx) => {
   const input = ctx.job.input as unknown as QaInput;
   if (!input?.project?.id) throw new PermanentError('input.project (the Lead List record by field name) is required');
+  if (!hasListFields(input.project)) throw new PermanentError(ID_ONLY_LIST);
   const sheets = createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl });
   const startedAt = await ctx.step('started', async () => new Date().toISOString());
 
