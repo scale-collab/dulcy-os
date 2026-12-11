@@ -2262,3 +2262,18 @@ CREATE INDEX IF NOT EXISTS agent_area_calls_at ON agent_area_calls (agent, at);
 -- that source's settings: { workspaces: number[], statuses: string[], quiet_days: number, include_free: boolean }.
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_source TEXT NOT NULL DEFAULT 'discolike';
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS source_opts JSONB;
+-- One shared memory per agent (Alex, 2026-12-11: "If I ask Riley 'what did you fix the other day?' it should know").
+-- HQ chat and the agent's routine runs (Riley, Sienna) read and write the same rows (engine/src/hq/agentMemory.ts).
+-- source: chat | routine | engine | alex. kind: did | learned | decided | open. superseded_by: a newer row that replaces it.
+CREATE TABLE IF NOT EXISTS agent_memory (
+  id            BIGSERIAL PRIMARY KEY,
+  agent         TEXT NOT NULL,
+  at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  source        TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  title         TEXT NOT NULL,
+  detail        TEXT NOT NULL DEFAULT '',
+  refs          JSONB NOT NULL DEFAULT '{}',
+  superseded_by BIGINT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_memory_recent ON agent_memory (agent, at DESC);

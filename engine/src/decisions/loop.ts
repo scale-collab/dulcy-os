@@ -16,6 +16,10 @@ import { RA } from '../agents/emailsFields.js';
 import { fireAgent } from '../agents/fire.js';
 import { chatHandoff, handoffText } from '../hq/cardChat.js';
 import { CONTRACT_CARD_ACTION_NAMES } from '../hq/contractGuard.js';
+import { agentByName } from '../hq/agents.js';
+// The owning agent remembers what happened to its card (shared memory, Alex 2026-12-11).
+import { addMemorySafe } from '../hq/agentMemory.js';
+
 
 const YES = new Set(['white_check_mark', 'heavy_check_mark', 'ballot_box_with_check', '+1']);
 const NO = new Set(['x', 'negative_squared_cross_mark', 'no_entry', 'no_entry_sign', '-1']);
@@ -30,6 +34,9 @@ export const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_re
 const ALL = Object.values(DF);
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();
+/** One `did` memory line for the card's agent (Ada when the card names none). Best effort. */
+const cardMemory = (db: Db, r: AirtableRecord, title: string, detail = '') =>
+  addMemorySafe(db, { agent: agentByName(text(r.fields[DF.agent])) ?? 'Ada', source: 'engine', kind: 'did', title: `${title}: ${text(r.fields[DF.title]) || r.id}`, detail: detail.slice(0, 600), refs: { decision: r.id } });
 
 /** The Slack message: one fact per line, the long part goes in the thread. */
 export function decisionMessage(r: AirtableRecord): string {
@@ -147,6 +154,7 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
     const who = no ?? yes;
     if (!who) continue;
     await at.update(DECISIONS, r.id, { [DF.status]: no ? 'Rejected' : 'Approved', [DF.decidedBy]: NAMES[who] ?? who, [DF.decidedAt]: now() });
+    await cardMemory(db, r, `${NAMES[who] ?? who} ${no ? 'rejected' : 'approved'} my card in Slack`, text(r.fields[DF.fix]));
     decided++;
     // Echo's replies: Slack presses the same button as Airtable (one sender, sends once).
     const emailsRecord = text(r.fields[DF.emailsRecord]);
@@ -223,6 +231,7 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
     }
     const unsure = !ok && !retrySafe(String(job.error ?? ''));
     await at.update(DECISIONS, r.id, { [DF.status]: ok ? 'Done' : 'Failed', [DF.result]: unsure ? `${msg}\nMay have partly gone through: check before trying again. Not retried by itself.` : msg });
+    await cardMemory(db, r, ok ? 'Done (approved card ran)' : 'Failed (approved card)', msg);
     await say(`${ok ? ':white_check_mark:' : ':x:'} ${msg}${unsure ? '\n:warning: This may have partly gone through: check it before trying again. It is not retried by itself.' : ''}`);
     finished++;
   }

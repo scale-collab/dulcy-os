@@ -26,6 +26,8 @@ import { MF, agentFor, dropTaskCache, isMoneyTask, openTaskRows, portalUsers, vi
 import { upsertAgentTask, isTaskStatus, TASK_STATUSES } from './agentTasks.js';
 import { logActivity } from '../activity.js';
 import { publishWrite } from './live.js';
+// Shared agent memory (Alex 2026-12-11): remember is a safe internal write (logged, undoable, never client-facing).
+import { REMEMBER_TOOL, addMemory } from './agentMemory.js';
 
 /** Airtable as the writes need it. comment / deleteComment are on the real client (providers/airtable.ts). */
 export type WriteAirtable = Pick<AirtableClient, 'list' | 'get' | 'update'> & Partial<Pick<AirtableClient, 'create' | 'comment' | 'deleteComment'>>;
@@ -41,7 +43,8 @@ const YMD = /^\d{4}-\d{2}-\d{2}$/;
 export type UndoSpec =
   | { kind: 'airtable'; table: string; record: string; fields: Record<string, unknown> }
   | { kind: 'agent_task'; id: number; status: string; note: string; due: string | null; progress: { step: number; total: number; label: string } | null }
-  | { kind: 'comment'; table: string; record: string; comment: string };
+  | { kind: 'comment'; table: string; record: string; comment: string }
+  | { kind: 'memory'; id: number };
 
 export interface WriteRow { id: number; agent: string; action: string; target: string; label: string; before: unknown; after: unknown; at: string; undone: boolean }
 
@@ -96,6 +99,7 @@ export const WRITE_TOOLS = [
     description: 'Undo one of the safe writes made in this chat (its write id, from the earlier result), within 7 days.',
     input_schema: { type: 'object', properties: { write_id: { type: 'integer' } }, required: ['write_id'], additionalProperties: false },
   },
+  REMEMBER_TOOL,
 ] as const;
 export const WRITE_TOOL_NAMES: string[] = WRITE_TOOLS.map((t) => t.name);
 
@@ -105,6 +109,7 @@ export function writesGuide(on: boolean, owner: boolean): string {
   return ['Safe writes (Alex 2026-11-30: "these agents should be able to do everything like a real employee"):',
     '- Do routine internal work yourself, at once, no card: update_pm_task (PM task done / snooze / reassign), update_my_task (your own HQ task), add_note (internal note on a client or lead list), close_duplicate_alert. Then say it is done, with the record names.',
     '- When Alex says he already did something (e.g. "I submitted payroll, mark those tasks complete"), find the tasks and mark them done. Never answer "I can only read".',
+    '- remember: save what Alex told you, a decision or something still open to your memory (shared with your routine runs). Internal, logged, undoable.',
     '- Each write is logged with its write id; if Alex says "undo that", use undo_write.',
     owner ? '' : '- As a member you may only mark your own PM tasks done or snoozed, and add notes.',
     '- Sending, spending money or credits, deleting, changing a client-facing record, launching or pausing: never from these tools. Post or name ONE card for Alex\'s tap instead.'].filter(Boolean).join('\n');
@@ -285,6 +290,17 @@ async function closeDuplicate(c: WriteCtx, input: any) {
   return { source: 'Tasks (written)', data: { write, closed: id, name: t.name, kept_open: dup }, note: `duplicate alert closed` };
 }
 
+/** remember: one line in the agent's own memory (agentMemory.ts). From the owner it is what Alex said (source alex). */
+async function rememberLine(c: WriteCtx, input: any): Promise<{ source: string; data: unknown; note: string }> {
+  const kind = String(input?.kind ?? '');
+  if (!['learned', 'decided', 'open'].includes(kind)) throw new Error('kind must be learned, decided or open');
+  const replaces = Number(input?.replaces);
+  const id = await addMemory(c.db, { agent: c.agent, source: owner(c) ? 'alex' : 'chat', kind: kind as 'learned', title: String(input?.title ?? ''), detail: String(input?.detail ?? ''), refs: { thread: c.threadId, by: c.user.name }, supersedes: Number.isInteger(replaces) && replaces > 0 ? replaces : undefined, at: c.now });
+  const label = `${kind}: ${String(input?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 150)}`;
+  const write = await logWrite(c, { action: 'remember', target: `agent_memory #${id}`, label, before: null, after: { id, kind, title: input?.title, replaces: replaces || undefined }, undo: { kind: 'memory', id } });
+  return { source: 'Memory (written)', data: { write, memory: id, saved: label }, note: `remembered #${id}` };
+}
+
 // ---------- undo ----------
 export async function undoWrite(c: Pick<WriteCtx, 'db' | 'at' | 'user'> & { threadId?: number }, writeId: number): Promise<{ ok: true; label: string } | { ok: false; error: string }> {
   const w = (await c.db.query(`SELECT * FROM hq_agent_writes WHERE id=$1`, [writeId])).rows[0];
@@ -299,6 +315,7 @@ export async function undoWrite(c: Pick<WriteCtx, 'db' | 'at' | 'user'> & { thre
   if (!claimed.rowCount) return { ok: false, error: 'already undone' };
   try {
     if (u.kind === 'airtable') { await needAt(c.at as WriteAirtable).update(u.table, u.record, u.fields); dropTaskCache(); if (u.table === 'tblcSzvicm3wivvhh') publishWrite(`/hq/api/content/${u.record}`); }
+    else if (u.kind === 'memory') { await c.db.query(`UPDATE agent_memory SET superseded_by=NULL WHERE superseded_by=$1`, [u.id]); await c.db.query(`DELETE FROM agent_memory WHERE id=$1`, [u.id]); }
     else if (u.kind === 'comment') { const at = needAt(c.at as WriteAirtable); if (!at.deleteComment) throw new Error('no database connection'); await at.deleteComment(u.table, u.record, u.comment); }
     else {
       const row = (await c.db.query(`SELECT agent, title, source_key FROM hq_agent_tasks WHERE id=$1`, [u.id])).rows[0];
@@ -325,6 +342,7 @@ export async function runWriteTool(c: WriteCtx, name: string, input: any): Promi
     case 'update_pm_task': return updatePmTask(c, input);
     case 'update_my_task': return updateMyTask(c, input);
     case 'add_note': return addNote(c, input);
+    case 'remember': return rememberLine(c, input);
     case 'close_duplicate_alert': {
       if (!owner(c)) throw new Error('only the owner\'s chat closes duplicate alerts');
       return closeDuplicate(c, input);

@@ -1,6 +1,9 @@
 // Dulcy HQ: the 9 active agents (Alex, 2026-11-24), what each does, who it reports to, which
 // engine jobs are its runs, and which Decisions pile its decisions go in (the same piles as the
 // Airtable Daily Run deck).
+// Org chart (RULES 2026-11-30 "Org chart: who reports to whom"): Ada reports to Alex; Atlas, Riley, Cole, Ledger and
+// Sienna report to Ada; Scout, Scribe and Echo report to Atlas. company/org-chart.md is generated from this file
+// (orgChartMarkdown; test/orgChart.test.ts fails when they drift).
 
 export const AGENT_NAMES = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'] as const;
 export type AgentName = (typeof AGENT_NAMES)[number];
@@ -12,6 +15,8 @@ export interface AgentInfo {
   does: string;
   reportsTo: AgentName | 'Alex';
   manages: AgentName[];
+  /** Peers it hands work to or gets work from most (not its boss or its reports). */
+  worksWith: AgentName[];
   /** Skill file (under KNOWLEDGE_DIR) used as the chat system prompt. */
   skill: string;
   /** Money and content are owner-only (Alex, 2026-11-25): members do not see this agent, its reports or chats. */
@@ -19,16 +24,61 @@ export interface AgentInfo {
 }
 
 export const AGENTS: Record<AgentName, AgentInfo> = {
-  Ada: { name: 'Ada', role: 'COO', does: 'Runs the team: routes work to one owner, writes the morning brief, checks every agent did its job.', reportsTo: 'Alex', manages: ['Atlas', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'], skill: 'skills/ada-router/SKILL.md' },
-  Atlas: { name: 'Atlas', role: 'Client success + campaigns', does: 'Leads every client account and campaign: health, next campaign, bounce and inbox fixes.', reportsTo: 'Ada', manages: ['Scribe', 'Scout'], skill: 'skills/atlas-campaign-operator/SKILL.md' },
-  Scribe: { name: 'Scribe', role: 'Copy and offers', does: 'Writes campaign copy and offers from real client facts, for review only.', reportsTo: 'Atlas', manages: [], skill: 'skills/scribe-cold-email-copywriter/SKILL.md' },
-  Scout: { name: 'Scout', role: 'Lead lists', does: 'Builds and checks lead lists: ICP, sources, fit, verification.', reportsTo: 'Atlas', manages: [], skill: 'skills/scout-lead-list-builder/SKILL.md' },
-  Echo: { name: 'Echo', role: 'Inbox', does: 'Turns prospect replies into booked calls: drafts every reply for approval.', reportsTo: 'Ada', manages: [], skill: 'skills/echo-reply-handling/SKILL.md' },
-  Riley: { name: 'Riley', role: 'Automation and fixes', does: 'Watches the systems, finds why things break and prepares the fix for your OK.', reportsTo: 'Ada', manages: [], skill: 'skills/riley-systems-repair/SKILL.md' },
-  Cole: { name: 'Cole', role: 'Sales', does: 'Reviews your sales calls: score, 3 fixes with better lines, a follow-up draft.', reportsTo: 'Ada', manages: [], skill: 'skills/cole-sales-closing/SKILL.md' },
-  Ledger: { name: 'Ledger', role: 'Accountant', does: 'Money report, purchase yes/no, Xero reconciliation checks, payroll (a one-tap Wise card) and money tasks (marks them done).', reportsTo: 'Ada', manages: [], skill: 'skills/ledger-finance/SKILL.md', ownerOnly: true },
-  Sienna: { name: 'Sienna', role: 'Content', does: 'Finds video ideas with real demand and writes the scripts. Posts nothing.', reportsTo: 'Ada', manages: [], skill: 'skills/sienna-social-content/SKILL.md', ownerOnly: true },
+  Ada: { name: 'Ada', role: 'COO', does: 'Runs the team: routes work to one owner, writes the morning brief, checks every agent did its job.', reportsTo: 'Alex', manages: ['Atlas', 'Riley', 'Cole', 'Ledger', 'Sienna'], worksWith: [], skill: 'skills/ada-router/SKILL.md' },
+  Atlas: { name: 'Atlas', role: 'Client success + campaigns', does: 'Leads every client account and campaign: health, next campaign, bounce and inbox fixes.', reportsTo: 'Ada', manages: ['Scribe', 'Scout', 'Echo'], worksWith: ['Riley', 'Cole', 'Ledger'], skill: 'skills/atlas-campaign-operator/SKILL.md' },
+  Scribe: { name: 'Scribe', role: 'Copy and offers', does: 'Writes campaign copy and offers from real client facts, for review only.', reportsTo: 'Atlas', manages: [], worksWith: ['Scout', 'Echo'], skill: 'skills/scribe-cold-email-copywriter/SKILL.md' },
+  Scout: { name: 'Scout', role: 'Lead lists', does: 'Builds and checks lead lists: ICP, sources, fit, verification.', reportsTo: 'Atlas', manages: [], worksWith: ['Scribe'], skill: 'skills/scout-lead-list-builder/SKILL.md' },
+  Echo: { name: 'Echo', role: 'Inbox', does: 'Turns prospect replies into booked calls: drafts every reply for approval.', reportsTo: 'Atlas', manages: [], worksWith: ['Scribe', 'Cole'], skill: 'skills/echo-reply-handling/SKILL.md' },
+  Riley: { name: 'Riley', role: 'Automation and fixes', does: 'Watches the systems, finds why things break and prepares the fix for your OK.', reportsTo: 'Ada', manages: [], worksWith: ['Atlas', 'Echo', 'Sienna'], skill: 'skills/riley-systems-repair/SKILL.md' },
+  Cole: { name: 'Cole', role: 'Sales', does: 'Reviews your sales calls: score, 3 fixes with better lines, a follow-up draft.', reportsTo: 'Ada', manages: [], worksWith: ['Echo', 'Atlas', 'Ledger'], skill: 'skills/cole-sales-closing/SKILL.md' },
+  Ledger: { name: 'Ledger', role: 'Accountant', does: 'Money report, purchase yes/no, Xero reconciliation checks, payroll (a one-tap Wise card) and money tasks (marks them done).', reportsTo: 'Ada', manages: [], worksWith: ['Cole', 'Atlas'], skill: 'skills/ledger-finance/SKILL.md', ownerOnly: true },
+  Sienna: { name: 'Sienna', role: 'Content', does: 'Finds video ideas with real demand and writes the scripts. Posts nothing.', reportsTo: 'Ada', manages: [], worksWith: ['Riley'], skill: 'skills/sienna-social-content/SKILL.md', ownerOnly: true },
 };
+
+/** Who to go to, in order, when the agent is stuck: its boss, their boss, … up to Alex. */
+export function escalationChain(agent: AgentName): (AgentName | 'Alex')[] {
+  const out: (AgentName | 'Alex')[] = [];
+  let at: AgentName | 'Alex' = AGENTS[agent].reportsTo;
+  while (at !== 'Alex' && !out.includes(at)) { out.push(at); at = AGENTS[at].reportsTo; }
+  out.push('Alex');
+  return out;
+}
+
+const names = (xs: string[]) => (xs.length ? xs.join(', ') : 'none');
+/** "You report to X. Your reports: Y. You work with: Z. Escalate to X, then Ada, then Alex." Pure. */
+export function orgLine(agent: AgentName): string {
+  const a = AGENTS[agent];
+  const chain = escalationChain(agent);
+  return `You report to ${a.reportsTo}. Your reports: ${names(a.manages)}. You work with: ${names(a.worksWith)}. Escalate to ${chain.join(', then ')}.`;
+}
+
+/** The whole team, one line each, with who each reports to (the chat's Team block). Pure. */
+export function teamRoster(): string {
+  return AGENT_NAMES.map((n) => `- ${n} (${AGENTS[n].role}, reports to ${AGENTS[n].reportsTo}): ${AGENTS[n].does}`).join('\n');
+}
+
+/** company/org-chart.md, generated from AGENTS (test/orgChart.test.ts writes it with UPDATE_ORG_CHART=1). Pure. */
+export function orgChartMarkdown(): string {
+  const tree = (n: AgentName | 'Alex', depth: number): string[] => {
+    const kids = n === 'Alex' ? AGENT_NAMES.filter((a) => AGENTS[a].reportsTo === 'Alex') : AGENTS[n].manages;
+    const label = n === 'Alex' ? 'Alex (owner)' : `${n} (${AGENTS[n].role})`;
+    return [`${'  '.repeat(depth)}- ${label}`, ...kids.flatMap((k) => tree(k, depth + 1))];
+  };
+  return ['# Dulcy org chart',
+    '',
+    'Generated from `engine/src/hq/agents.ts` (do not edit by hand: change agents.ts, then run `UPDATE_ORG_CHART=1 npx tsx --test test/orgChart.test.ts` in `engine/`). Source rule: `rules/RULES.md` → "Org chart: who reports to whom" (Alex, 2026-11-30).',
+    '',
+    '## Who reports to whom',
+    ...tree('Alex', 0),
+    '',
+    '## Each agent',
+    '',
+    '| Agent | Role | Reports to | Reports | Works with | Escalates to |',
+    '|---|---|---|---|---|---|',
+    ...AGENT_NAMES.map((n) => { const a = AGENTS[n]; return `| ${n} | ${a.role} | ${a.reportsTo} | ${names(a.manages)} | ${names(a.worksWith)} | ${escalationChain(n).join(' → ')} |`; }),
+    '',
+  ].join('\n');
+}
 
 /** Agents only the owner sees (money: Ledger; content: Sienna). */
 export const OWNER_ONLY: string[] = Object.values(AGENTS).filter((a) => a.ownerOnly).map((a) => a.name);

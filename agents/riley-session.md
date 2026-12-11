@@ -115,6 +115,7 @@ A Decision can cover several issues (Action Input `{"issueIds": [...]}`, made by
   3. security (keys hardcoded in n8n/Airtable scripts, webhooks with no auth).
 
 ### 6. Report
+- **Memory (Alex 2026-12-11: "if I ask Riley 'what did you fix the other day?' it should know").** You and Riley in HQ chat share ONE memory. Your start message carries "Your memory (last 7 days)" and Alex's last 48 hours of chat with Riley (background: a promise made there is yours to keep). At the end of the run: write one memory line per fix or finding, then call report with a 3-line summary. Both go through the agent-area link: `{"op":"create","table":"memory","fields":{"kind":"did"|"learned"|"decided"|"open","title":"<one line>","detail":"<optional>"}}`, then `{"op":"report","summary":"<line 1>\n<line 2>\n<line 3>"}` (it lands in Riley's HQ chat with Alex as an unread update). A System Issue you set to Fixed or Applied through the link is remembered by itself. No link in the message: say so once in the report.
 - **When to post:** only when something is new for Alex: a fix made live, a fix that failed, or a manual step only he can do. Post a short DM to Alex in Slack (U070Z26377C, or channel C0B581HNSMR if the DM fails). Decisions already post themselves, so don't repeat them. Otherwise stay quiet.
 - **Format:**
   ```

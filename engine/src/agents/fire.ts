@@ -17,6 +17,8 @@ import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { taskLinkHowTo, taskLinkUrl } from '../hq/taskLink.js';
 import { areaLinkHowTo, areaLinkUrl } from '../agentArea/link.js';
+// One memory per agent (Alex 2026-12-11): the start carries the routine's memory and Alex's last 48 hours of chat with it.
+import { routineContext } from '../hq/agentMemory.js';
 
 /**
  * What starting a routine needs: the triggers, and (for the signed task-update links) the engine's secret
@@ -31,6 +33,8 @@ export const taskIdIn = (s: string): number | null => { const m = /HQ task #(\d{
 export const FIRE_WINDOW_MS = 2 * 60_000;
 export const FIRE_MAX_PER_HOUR = 20;
 export const FIRE_MAX_TEXT = 65_536;
+/** At most this much of a start is memory and chat background (the items always come first). */
+export const FIRE_CONTEXT_MAX = 16_000;
 const LEASE_MS = 5 * 60_000;           // a start being sent holds the agent this long at most (4 tries × 30 s fit)
 const PAUSE_AFTER_5XX_MS = 5 * 60_000;  // after 3 failed retries, wait before trying again
 const PENDING_MAX_AGE_MS = 24 * 3_600_000;
@@ -113,13 +117,17 @@ function scrub(s: string, cfg: FireCfg, agent: string): string {
   return out.replace(/Bearer\s+\S+/gi, 'Bearer [token]').slice(0, 500);
 }
 
-/** The text the routine gets: what happened, item by item, inside one <routine-fire-payload> block. */
-export function fireText(agent: string, items: { reason: string; details: string; link?: string }[], at: Date, areaLink?: string): string {
+/**
+ * The text the routine gets: what happened, item by item, inside one <routine-fire-payload> block. context (its memory
+ * and Alex's recent chat with it, routineContext) follows the block as background, cut to FIRE_CONTEXT_MAX.
+ */
+export function fireText(agent: string, items: { reason: string; details: string; link?: string }[], at: Date, areaLink?: string, context = ''): string {
   const runbook = AGENT_RUNBOOK[agent] ?? `your runbook`;
   const head = `Instant run for ${agent}, started by the Dulcy engine at ${at.toISOString()} (${items.length} item${items.length === 1 ? '' : 's'}).\n<${TAG}>\n`;
   // The agent-area link (Airtable → Postgres step 2, 2026-12-11): cards, System Issues and the log go through it.
-  const foot = `</${TAG}>\nHandle the items above first (${runbook}: "If a <${TAG}> block is present"), then the rest of the runbook. Approval rules are unchanged.${areaLink ? `\n${areaLinkHowTo(areaLink)}` : ''}`;
   const safe = (s: string) => s.replace(new RegExp(`</?${TAG}>`, 'gi'), '[payload tag]');
+  const ctx = safe(String(context ?? '').trim()).slice(0, FIRE_CONTEXT_MAX);
+  const foot = `</${TAG}>\nHandle the items above first (${runbook}: "If a <${TAG}> block is present"), then the rest of the runbook. Approval rules are unchanged.${areaLink ? `\n${areaLinkHowTo(areaLink)}` : ''}${ctx ? `\n\n${ctx}` : ''}`;
   let body = '';
   for (const [i, x] of items.entries()) {
     // The task's update link and its one how-to line go after the (cut) details and are never cut themselves.
@@ -196,7 +204,9 @@ async function send(db: Db, cfg: FireCfg, a: string, target: { url: string; toke
   // Each HQ task gets a fresh signed update link (made now; never stored or logged).
   const linkCfg = cfg.engineSecret && cfg.enginePublicUrl ? { engineSecret: cfg.engineSecret, enginePublicUrl: cfg.enginePublicUrl } : null;
   const withLinks = items.map((x) => ({ ...x, link: linkCfg && x.taskId ? taskLinkUrl(linkCfg, x.taskId, x.taskAgent || a, at.getTime()) : undefined }));
-  const body = JSON.stringify({ text: fireText(a, withLinks, at, linkCfg ? areaLinkUrl(linkCfg, a, at.getTime()) : undefined) });
+  // Memory and chat background (best effort: a start never fails for it).
+  const context = await routineContext(db, a, at).catch(() => '');
+  const body = JSON.stringify({ text: fireText(a, withLinks, at, linkCfg ? areaLinkUrl(linkCfg, a, at.getTime()) : undefined, context) });
   const finish = async (status: string, f: { http?: number; attempts: number; error?: string; sessionId?: string; sessionUrl?: string; release?: boolean; blockedUntil?: Date }) => {
     await db.query(`UPDATE agent_fires SET status=$2, http_status=$3, attempts=$4, error=$5, session_id=$6, session_url=$7, finished_at=$8 WHERE id=$1`,
       [fireId, status, f.http ?? null, f.attempts, scrub(f.error ?? '', cfg, a), f.sessionId ?? '', f.sessionUrl ?? '', fireRuntime.now()]);
