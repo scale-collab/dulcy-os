@@ -58,3 +58,9 @@ Snapshots are historical and unverified against live n8n. Lead List Center stage
 - **Error:** `Failed to map '0.phone': Function 'if' finished with error! Function 'startsWith' not found!` (scenario 2482146).
 - **Cause:** the formula used `startsWith`, which is not a Make function. Make only checks this when the scenario runs, so the save succeeds and the first booking fails partway through. Records written before the failure (here a Sales Data row and a Close lead) get created again when the booking re-runs.
 - **Fix:** `substring(trim(X); 0; 1) = "+"`. Before saving a blueprint, check that every function used inside `{{ }}` is a Make function. After a re-run, check for duplicates.
+
+## n8n: placement test "Query Parameters must be a string…" (Riley, 2026-12-11)
+- **Error:** `[Inbox Placement Tests] Process 5 Accounts` fails at `Complete placement unit` with "Query Parameters must be a string of comma-separated values or an array of values"; the parent `Create Tests` then fails with "Placement batch failed after client lock release" (System Issue recaBNKZWdO7rIFOq).
+- **Meaning:** the message is misleading. `Complete placement unit` checks the seed send receipts inside its query expression and throws when one is missing or wrong; n8n reports that throw as the query-parameter error. Read the `Send Emails to the test` error output of the same loop pass for the real cause.
+- **Seen 12/11:** EmailBison refused 1 of 8 seed sends from MJJ inbox 7034 ("Please re-connect this email account: SMTP Error: data not accepted"). The hold is correct (fail-closed): a test with a missing seed must not be marked complete. The other clients carry on; untested inboxes are picked up by next week's cycle.
+- **Rule:** not a workflow bug. Status Ignored, and the inbox goes to Atlas as an account-health signal. Only treat it as a bug if the receipts are all there and it still fails.
