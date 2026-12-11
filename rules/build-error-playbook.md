@@ -58,3 +58,15 @@ Snapshots are historical and unverified against live n8n. Lead List Center stage
 - **Error:** `Failed to map '0.phone': Function 'if' finished with error! Function 'startsWith' not found!` (scenario 2482146).
 - **Cause:** the formula used `startsWith`, which is not a Make function. Make only checks this when the scenario runs, so the save succeeds and the first booking fails partway through. Records written before the failure (here a Sales Data row and a Close lead) get created again when the booking re-runs.
 - **Fix:** `substring(trim(X); 0; 1) = "+"`. Before saving a blueprint, check that every function used inside `{{ }}` is a Make function. After a re-run, check for duplicates.
+
+## n8n: HTTP Request "Send Body" as an expression sends no body (Riley, 2026-12-11)
+- **Error:** `[EMAIL HISTORY] Canonical future-message writer` › `Prepare Durable Checkpoints`: "Airtable refused 80 of 80 history writes … 422 INVALID_REQUEST_UNKNOWN: parameter validation failed" (System Issue recsRDVklR6uTTQj6).
+- **Cause:** `Apply History Effects` and `Save Durable Checkpoints` had Send Body = `={{ $json.method === 'PATCH' }}`. n8n's validator: "sendBody has wrong type. Expected boolean, but got string", so it hid the JSON Body and sent the PATCH with no body and no content-type. The workflow had not changed since 11/17; n8n's handling did (first failure 12/10 21:29 UTC).
+- **Fix:** Send Body = plain `true` on both nodes (engine n8nPatch, applied 12/11 14:39 UTC).
+- **Rule:** never drive a boolean node setting (Send Body, Send Headers, Send Query) with an expression. Use `true` and let the body be empty when there is nothing to send.
+
+## Make: an unquoted regex in replace() passes the save, fails at the next run (Riley, 2026-12-11)
+- **Error:** `[1.0 PRECALL] Booked Meeting` (2482146): "BlueprintValidationError: Scenario validation failed - 2 problem(s) found", 0 operations, Make switched the scenario OFF and the booking stayed in the hook queue (12/10 22:20 UTC).
+- **Cause (strong evidence, not Make's own words):** module 2 `leadSource` = `replace(…; /[^A-Za-z0-9 \/]/g; emptystring)` with the regex unquoted (Riley's 12/04 edit). `scenarios_update` accepted it (isinvalid false) because Make validates only on activation or the next run. Same form in 2 modules on 12/03 gave "4 problem(s)". Modules 6/42/30 use the quoted form `"/[^0-9]/g"` and run.
+- **Fix:** Decision reck3vLMPERRxnN2U: quoted form, then activate; fallback = the plain answer.
+- **Rule:** after any Make API edit, deactivate/activate (or check the next run) to force validation; a clean save proves nothing. Write regexes in IML quoted, like `"/[^0-9]/g"`.
