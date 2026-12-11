@@ -7,6 +7,8 @@
 //   engine_deploy    the commit this engine runs, main's commit, how far behind, the deploy check's last problem
 //   engine_sql       one SELECT on an allowlist of engine tables (owner only): READ ONLY transaction, 5 s, ≤ 50 rows
 //   n8n_executions / n8n_workflows   n8n's own runs and workflows (GET only, needs N8N_API_KEY)
+//   n8n_scan         search INSIDE every n8n workflow (node names, types, parameters) for a word or /regex/ (GET only;
+//                    Alex 2026-12-11: name search missed the 9 workflows calling gpt-5 whose names don't say GPT)
 //   chat_search      every agent's chat history (owner only): words in any message
 // Nothing here writes. Secrets never leave: secret tables are not readable, secret-named keys and columns are
 // hidden, key-shaped values are redacted (scrubDeep). Members never see Ledger / Sienna jobs, money tables or chats.
@@ -242,6 +244,96 @@ export async function n8nWorkflows(cfg: Pick<Config, 'n8nApiKey' | 'n8nBaseUrl'>
   return { source: 'n8n workflows', note: `${hits.length} workflows`, data: hits.map((w) => ({ id: w.id, name: w.name, active: w.active, updated: w.updatedAt })) };
 }
 
+// ---------- search inside (n8n_scan here, make_scenarios search in chatMake.ts) ----------
+export interface ScanMatcher { label: string; find: (text: string) => { index: number; length: number } | null }
+/** Nested quantifiers like (a+)+ can hang the server on a long text: refused. */
+const RISKY_REGEX = /\([^)]*[+*}][^)]*\)\s*[+*{]/;
+/**
+ * "gpt-5" = case-insensitive substring; "/gpt-5(\.\d)?/" = a regex (flags allowed; always case-insensitive). Pure.
+ */
+export function scanMatcher(raw: unknown): ScanMatcher {
+  const text = String(raw ?? '').trim();
+  if (!text) throw new Error('text: the word or /regex/ to find');
+  if (text.length > 200) throw new Error('text: 200 characters at most');
+  const m = /^\/(.+)\/([a-z]*)$/s.exec(text);
+  if (m) {
+    if (RISKY_REGEX.test(m[1])) throw new Error('that regex has a nested repeat like (a+)+ that could hang the scan: simplify it');
+    let re: RegExp;
+    try { re = new RegExp(m[1], `${m[2].replace(/[gyi]/g, '')}i`); } catch (e) { throw new Error(`bad regex: ${(e as Error).message}`); }
+    return { label: text, find: (t) => { const x = re.exec(t); return x && x[0].length ? { index: x.index, length: x[0].length } : null; } };
+  }
+  const needle = text.toLowerCase();
+  return { label: text, find: (t) => { const i = t.toLowerCase().indexOf(needle); return i < 0 ? null : { index: i, length: needle.length }; } };
+}
+/** Every value, whole (no length or depth cut, unlike scrubDeep): secret-named keys hidden, key-shaped strings redacted. Pure. */
+export function scrubAll(v: unknown, depth = 0): unknown {
+  if (v === null || v === undefined) return v;
+  if (typeof v === 'string') return redactText(v, Number.MAX_SAFE_INTEGER);
+  if (typeof v !== 'object') return v;
+  if (depth >= 30) return '…';
+  if (Array.isArray(v)) return v.map((x) => scrubAll(x, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = hiddenCol(k) ? '[hidden]' : scrubAll(x, depth + 1);
+  return out;
+}
+/** About 120 characters around a match, redacted again. Pure. */
+export function snippetAt(text: string, index: number, length: number, width = 120): string {
+  const pad = Math.max(10, Math.floor((width - Math.min(length, width)) / 2));
+  const from = Math.max(0, index - pad); const to = Math.min(text.length, index + length + pad);
+  return `${from > 0 ? '…' : ''}${redactText(text.slice(from, to), width + 40)}${to < text.length ? '…' : ''}`;
+}
+/** Hits beyond this many are counted, not listed. */
+export const SCAN_MAX_HITS = 200;
+/** A scan answer is trimmed to fit the chat (the chat cuts tool answers at 20,000 characters). */
+const SCAN_MAX_CHARS = 18_000;
+/** Drop listed hits from the end until the answer fits; says how many are listed. Pure. */
+export function fitScan<T extends { hits: unknown[]; hits_listed?: number; capped?: boolean }>(out: T, max = SCAN_MAX_CHARS): T {
+  while (out.hits.length > 1 && JSON.stringify(out).length > max) { out.hits = out.hits.slice(0, Math.max(1, Math.floor(out.hits.length * 0.8))); out.capped = true; }
+  out.hits_listed = out.hits.length;
+  return out;
+}
+
+export async function n8nScan(cfg: Pick<Config, 'n8nApiKey' | 'n8nBaseUrl'>, input: { text?: unknown; active_only?: unknown }) {
+  const match = scanMatcher(input.text);
+  const activeOnly = input.active_only !== false;
+  const all: any[] = []; let cursor = ''; let pages = 0;
+  for (; pages < 40; pages++) {
+    const r = await n8nGet(cfg, `/workflows?limit=250${activeOnly ? '&active=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    all.push(...(Array.isArray(r?.data) ? r.data : []));
+    cursor = r?.nextCursor ?? '';
+    if (!cursor) break;
+  }
+  const hits: { workflow: string; id: string; active: boolean; node: string; type: string; where: string; snippet: string }[] = [];
+  const byWorkflow = new Map<string, { workflow: string; id: string; active: boolean; hits: number }>();
+  let total = 0;
+  for (const w of all) {
+    if (activeOnly && w?.active === false) continue;
+    const id = n8nId(w?.id); const name = String(w?.name ?? '');
+    for (const n of Array.isArray(w?.nodes) ? w.nodes : []) {
+      const fields: [string, string][] = [['node name', String(n?.name ?? '')], ['node type', String(n?.type ?? '')], ['parameters', JSON.stringify(scrubAll(n?.parameters ?? {}))]];
+      for (const [where, text] of fields) {
+        const f = match.find(text);
+        if (!f) continue;
+        total++;
+        const g = byWorkflow.get(id) ?? { workflow: name, id, active: w?.active === true, hits: 0 };
+        g.hits++; byWorkflow.set(id, g);
+        if (hits.length < SCAN_MAX_HITS) hits.push({ workflow: name, id, active: w?.active === true, node: String(n?.name ?? ''), type: String(n?.type ?? ''), where, snippet: snippetAt(text, f.index, f.length) });
+        break; // one hit per node: its first matching field
+      }
+    }
+  }
+  const scanned = all.filter((w) => !activeOnly || w?.active !== false).length;
+  const out = fitScan({
+    searched_for: match.label, scope: activeOnly ? 'active workflows only (active_only=false to include inactive)' : 'all workflows, active and inactive',
+    workflows_scanned: scanned, more_workflows_not_read: Boolean(cursor), workflows_with_hits: byWorkflow.size, hits_total: total,
+    capped: total > hits.length, workflows: [...byWorkflow.values()].slice(0, 300), hits,
+  } as { hits: typeof hits; hits_listed?: number; capped?: boolean; [k: string]: unknown });
+  return {
+    source: 'n8n workflows (inside)', note: `${total} hits in ${byWorkflow.size} of ${scanned} workflows${out.capped ? ` (${out.hits_listed} listed)` : ''}`,
+    data: out,
+  };
+}
+
 // ---------- chat history (owner only) ----------
 export async function chatSearch(db: Db, who: Who, input: { search?: unknown; agent?: unknown; days?: unknown; limit?: unknown }) {
   if (!who.owner) throw new Error('chat history search is for the owner only');
@@ -269,7 +361,8 @@ export const ENGINE_TOOLS = [
   { name: 'engine_logs', description: "The engine's own log lines (info / warn / error), newest first, by words, level, job or hours.", input_schema: { type: 'object', properties: { search: { type: 'string' }, level: { type: 'string', enum: ['info', 'warn', 'error'] }, job_id: { type: 'integer' }, hours: { type: 'integer', minimum: 1, maximum: 168 }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, additionalProperties: false } },
   { name: 'engine_deploy', description: 'Which commit the engine runs, the newest commit on main, how many commits wait to be deployed, the deploy check\'s last problem.', input_schema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'n8n_executions', description: 'n8n runs (read-only): the latest by status (default error) or one workflow, or one execution with its error and failing node.', input_schema: { type: 'object', properties: { status: { type: 'string', enum: ['error', 'success', 'waiting', 'running', 'canceled'] }, workflow_id: { type: 'string' }, execution_id: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, additionalProperties: false } },
-  { name: 'n8n_workflows', description: 'n8n workflows (read-only): find by words in the name, or one workflow with its nodes.', input_schema: { type: 'object', properties: { search: { type: 'string' }, workflow_id: { type: 'string' } }, additionalProperties: false } },
+  { name: 'n8n_workflows', description: 'n8n workflows (read-only): find by words in the name, or one workflow with its nodes. Names often do not say what a workflow does: to find where something is USED, use n8n_scan.', input_schema: { type: 'object', properties: { search: { type: 'string' }, workflow_id: { type: 'string' } }, additionalProperties: false } },
+  { name: 'n8n_scan', description: 'Search INSIDE every n8n workflow (read-only): node names, node types and every node parameter (models, prompts, URLs, code, credentials names) for a word or a /regex/. Use it for "where do we use X?" (e.g. text "gpt-5" or /gpt-5(\\.\\d)?/). Returns each hit: workflow, id, active, node, type and a short snippet. Active workflows only unless active_only is false.', input_schema: { type: 'object', properties: { text: { type: 'string', description: 'Case-insensitive words, or /regex/' }, active_only: { type: 'boolean', description: 'Default true' } }, required: ['text'], additionalProperties: false } },
 ] as const;
 export const ENGINE_SQL_TOOL = { name: 'engine_sql', description: 'One read-only SELECT on the engine database (Postgres): jobs, steps, events, campaign_plans, hq_agent_tasks, hq_chat_messages, lead_* and more. READ ONLY transaction, 5 s, at most 50 rows; logins, sessions and secrets tables are refused. Use it when the other engine tools do not answer.', input_schema: { type: 'object', properties: { query: { type: 'string', description: 'One SELECT (or WITH … SELECT); no semicolons' }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, required: ['query'], additionalProperties: false } } as const;
 export const CHAT_SEARCH_TOOL = { name: 'chat_search', description: "Search every HQ chat (yours and the other agents', Ada's asks too) for words: the chat, agent, who wrote it, when, the text.", input_schema: { type: 'object', properties: { search: { type: 'string' }, agent: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 365 }, limit: { type: 'integer', minimum: 1, maximum: 30 } }, required: ['search'], additionalProperties: false } } as const;

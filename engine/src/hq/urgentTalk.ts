@@ -4,7 +4,8 @@
 // How: after the alert (urgentCalls.ts callTwiml: 3 s pause, the message, the message again) the agent asks "Anything you
 // want to know?" inside a Twilio <Gather input="speech">. Twilio turns what Alex says into text and posts it to
 // POST /twilio/talk/<call id>?e=&s=&n=<turn> on the engine host. The engine runs one chat turn as the alert's agent
-// (chatTurn with `phone`: read-only look-ups only, 2 rounds, told it is on the phone: 2-3 short spoken sentences) in a
+// (chatTurn with `phone`: read-only look-ups only, up to HQ_CHAT_MAX_ROUNDS like typed chat since 2026-12-11 (a slow
+// answer lands in the HQ chat, below), told it is on the phone: 2-3 short spoken sentences) in a
 // dedicated HQ chat "Phone call <date>" that starts with the alert, speaks the answer in the agent's own voice (the same
 // OpenAI voice as HQ Talk, a signed 15-minute link; Twilio's <Say> when it could not be made) and listens again.
 // It ends when Alex says bye (or "no", "that's all", "thanks"), hangs up, after 6 questions or 5 minutes.
@@ -120,7 +121,7 @@ export function phoneGuide(alert: string, todo: string): string {
   return [
     `PHONE CALL: you phoned Alexander about this and he is on the line now: "${alert}". He is talking to you out loud; his words come through speech to text, so a word can be misheard.`,
     '- Answer in at most 2 to 3 short spoken sentences: result first, exact numbers, natural contractions. Plain speech only: no lists, markdown, links, IDs, emojis or symbols.',
-    '- Look facts up with the read-only tools first when needed, but be quick: one look-up if you can. Never guess; say you don\'t know.',
+    '- Look facts up with the read-only tools first when needed: one look-up if that answers it. A deeper check is fine (Alex 2026-12-11): say in a few words that you\'re checking; if it runs long, the call tells him the answer will be in his HQ chat. Never guess, and never say you can\'t check something a tool can check.',
     '- A phone call can only answer and explain. You can\'t send, pause, resume, launch, approve, change or delete anything from a call, and you never say you did.',
     todo
       ? `- He just asked for an action ("${todo}"). It was NOT done. A To-do "From your call: ${todo}" is now in HQ for his own tap. Tell him that in one short sentence (and answer any question in what he said).`

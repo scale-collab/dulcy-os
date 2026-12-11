@@ -1965,7 +1965,7 @@ Alex (a sample finished at 3:51, the next step posted at 4:00): "Throughout the 
    - Chat is **read only**: agents look things up in Airtable and the engine and say where the answer came from. Nothing is sent or changed from chat.
    - When an agent isn't sure, it says "Here's what I found" and who should handle it.
    - Ada can ask another agent for you. That conversation is saved: tap "Read Ada ↔ Atlas" under her answer, or History → "Ada's conversations with the team".
-   - Cost: each answer makes at most 5 calls (4 look-up rounds) with capped length (`HQ_CHAT_MAX_ROUNDS`, `HQ_CHAT_MAX_TOKENS`).
+   - Cost: each answer may use up to 40 look-up rounds (one runaway guard, since 2026-12-11; voice keeps 4) with capped length per call (`HQ_CHAT_MAX_ROUNDS`, `HQ_CHAT_MAX_TOKENS`).
    - **Talk** (2026-11-28): the same chat by voice. See "Talk to the agents (voice mode)" below (switch on with `VOICE=on`).
 
 7. **Inbox** (Step 3, 2026-11-25): every reply thread for every client, straight from the Airtable Emails table. It replaces the Reply Queue and the reply pages in Airtable for daily use. HQ only reads and presses the same buttons; Echo's drafting and the engine sender are unchanged.
@@ -3046,7 +3046,19 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - When you type to an agent in HQ, it now uses the same strong model as Claude Code and can look things up 12 times per answer (was 4), so it checks instead of guessing.
 - If it still hasn't checked something, it says "I haven't checked X yet" first.
 - Josh's chats, voice and phone calls stay on the faster, cheaper setup. Settings: `HQ_CHAT_OWNER_MODEL`, `HQ_CHAT_OWNER_MAX_ROUNDS` (default 12).
+- **Replaced 2026-12-11:** see "Every agent can investigate" below (40 look-ups for everyone; `HQ_CHAT_OWNER_MAX_ROUNDS` is gone).
 - Cost: each of your messages costs more than before (stronger model, more look-ups).
+
+## Every agent can investigate (2026-12-11)
+- **Why:** you asked Riley "check our system for anywhere we use GPT 5.0 or the 5 family" and it couldn't: it had only a few look-ups, its n8n search read workflow names only (it missed the 9 workflows calling gpt-5 whose names don't say GPT), and chat could not see Make at all.
+- **Look-ups:** every agent, for you and for Josh, typed on the computer or the phone, and on phone calls, can now look things up as many as 40 times in one answer (was 4; your typed chats 12; phone calls 2). 40 is only a guard against a runaway loop. Setting: `HQ_CHAT_MAX_ROUNDS` (default 40).
+- **Voice** stays quick (4 look-ups) so it answers fast. When a question needs a deeper check, it says what it found so far and that it is handing the full check to a typed reply; that typed answer appears in the same chat a minute or two later. It never says "I can't check".
+- **Phone calls** use the same strong model as your typed chats. A long check is fine: if it runs past the call's wait, the call says the answer will be in your HQ chat.
+- **Search inside n8n:** `n8n_scan` reads every n8n workflow's nodes (names, types and every setting: models, prompts, URLs, code) for a word or a pattern, active workflows by default. Each hit shows the workflow, node and a short snippet. Keys and passwords are hidden.
+- **Make:** agents can now list every Make scenario (active / paused / inactive), open one with its modules, search inside every scenario's blueprint, and read a scenario's recent runs (errors first). Read only. It needs `MAKE_API_TOKEN` on the server (Make → Profile → API access, scope scenarios:read); `MAKE_BASE_URL` (default https://us1.make.com/api/v2) and `MAKE_TEAM_ID` (default 629049). Without the token the agent says "Make is not connected: add MAKE_API_TOKEN on the server". Make also shows in the agents' list of connected systems (read only, never written).
+- **Every agent is told:** investigate before answering, search contents not just names, use the scan tools for "where do we use X?", never say "I can't check" when a tool can, and if something truly can't be reached, say what and what you must do in the first line.
+- **Cost:** a deep question can now use many more look-ups than before, so it costs more; simple questions still stop after one or two.
+- Code: `hq/chat.ts` (`turnLimits`, `INVESTIGATE_RULE`, voice hand-off), `hq/chatEngine.ts` (`n8n_scan`), `hq/chatMake.ts`, `hq/connected.ts`, `hq/urgentTalk.ts`, `config.ts`; tests `hqChatEngine.test.ts`, `hqChatMake.test.ts`, `hq.test.ts`.
 
 ## Stories v2: your text style, smarter photos, SOP day types (2026-12-11)
 - **Look:** white words with a black outline. A photo that isn't a tall shot is shown whole, with a soft blurred fill above and below; the words sit in the free space.
