@@ -137,7 +137,7 @@ export const enrichPromptStage: Stage = async (ctx) => {
   const system = String(msgs[0]?.content ?? '') + COPY_FALLBACK_RULE, user = String(msgs[1]?.content ?? '');
   if (!system || !user) throw new PermanentError('Enrichment: the prompt request came out empty');
   if (ctx.dryRun) return { dryRun: true, wouldSpendCredits: { openai: 1 }, message: 'dry run: would make one AI call to prepare the DiscoGen prompt' };
-  const ai = createOpenAIClient({ apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiModel, baseUrl: ctx.cfg.openAiBaseUrl });
+  const ai = createOpenAIClient({ tag: { agent: 'Scout', job: 'enrichment prompt' }, apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiModel, baseUrl: ctx.cfg.openAiBaseUrl });
   const reply = await ctx.step('ai', () => ctx.paid({
     provider: 'openai', callKey: 'enrich-prompt', units: 1,
     run: async () => ({ text: await ai.text(user, ctx.cfg.openAiModel, system) }),

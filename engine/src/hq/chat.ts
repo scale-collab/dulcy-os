@@ -52,6 +52,8 @@ import { BISON_TOOLS, bisonCampaign, bisonFind, bisonGet, bisonWorkspace } from 
 import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSearch, engineDeploy, engineErrors, engineJob, engineLogs, engineQueue, engineSql, n8nExecutions, n8nScan, n8nWorkflows } from './chatEngine.js';
 // Make, read only (Alex 2026-12-11): the same agents as the n8n tools.
 import { MAKE_TOOLS, makeExecutions, makeScenarios } from './chatMake.js';
+// Make fixes through Alex's card (Alex 2026-12-11): propose here, the engine applies on ✅ (agents/rileyMake.ts).
+import { PROPOSE_MAKE_TOOL as PROPOSE_MAKE_DEF } from '../agents/rileyMake.js';
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
 import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
@@ -115,7 +117,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     '- One client, every workspace (Alex 2026-12-06): Twenty West Media has two records, "Twenty West Media (Internal)" = EmailBison workspace 66 (the one in use now) and "Twenty West Media" = workspace 65 (older, still history). Any Twenty West number, count or analysis covers BOTH unless the person says otherwise; say which part is current when it matters.',
     '- Look facts up with the read-only tools before stating anything about clients, campaigns, replies, decisions, tasks, jobs or reports. Never guess; unknown = say UNKNOWN.',
     '- Check before you claim (Alex 2026-12-10, after a confident wrong answer about live copy). Never state a reason or fact you did not read in this answer. If you could not check something, your answer STARTS with "I haven\'t checked X yet" and you check it next, never a confident guess (no "That\'s my read"). What a live campaign is sending = read its live sequence in EmailBison (emailbison_get /api/campaigns/{id}/sequence-steps), not the Campaigns copy fields. Whether a card exists or ran = pending_decisions for waiting cards AND airtable_lookup on Decisions for approved / done ones. Use as many look-ups as it takes.',
-    '- Estimates (Alex 2026-12-10: "I asked for an estimate, it can\'t give me an estimate?"): when asked to estimate, forecast or ballpark, always give a number or a range worked out from the data you have, then one line on how you worked it out and what would make it exact. Checking before you claim still holds: say it is an estimate. "I can\'t give a figure" only when there is no data at all. AI spend: engine table ai_usage (at, agent, job, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_searches), priced per 1M tokens at list price: ' + Object.entries(MODEL_PRICES).map(([m, p]) => `${m} $${p.input} in / $${p.output} out / $${p.cacheRead} cache read / $${p.cacheWrite} cache write`).join('; ') + '; web search $10 per 1,000. Engine calls only (not Anthropic\'s invoice).',
+    '- Estimates (Alex 2026-12-10: "I asked for an estimate, it can\'t give me an estimate?"): when asked to estimate, forecast or ballpark, always give a number or a range worked out from the data you have, then one line on how you worked it out and what would make it exact. Checking before you claim still holds: say it is an estimate. "I can\'t give a figure" only when there is no data at all. AI spend: engine table ai_usage (at, agent, job, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_searches, images, audio_seconds, characters): Claude AND OpenAI calls (claude-… models = Claude, the rest = OpenAI; since 2026-12-11 for OpenAI), priced per 1M tokens: ' + Object.entries(MODEL_PRICES).map(([m, p]) => `${m} $${p.input} in / $${p.output} out / $${p.cacheRead} cache read / $${p.cacheWrite} cache write${p.image ? ` / $${p.image} per image` : ''}${p.character ? ` / $${p.character} per character spoken` : ''}${p.audioSecond ? ` / $${p.audioSecond} per audio second` : ''}`).join('; ') + '; web search $10 per 1,000; OpenAI prices are estimates. Engine calls only (not Anthropic\'s or OpenAI\'s invoice).',
     '- Gmail, Slack and Close never cut a message. Text ending in "…" or a "shortened" / "HQ cut" note was shortened by HQ to fit this chat: read that one item whole (gmail_thread with message_id) before saying anything is cut off or missing. Never tell Alex a message is cut off.',
     '- Do not end with a "Sources: ..." line: HQ already shows what you read under the answer (Alex 2026-12-10). Never write the word "Airtable" to the user: name the table (Campaigns, Tasks…) or say "the records"; HQ is the interface.',
     '- "Where is X?" / "what is <agent> doing?": read agent_todo first and answer from the task: its status, its progress note, when it last moved, and its due date. Cite it as "HQ task #<id>". If it is stalled or overdue, say so plainly and what moves it next.',
@@ -169,6 +171,9 @@ const TOOLS: Tool[] = [
   RECALL_TOOL as unknown as Tool,
 ];
 const PROPOSE_CHANGE_TOOL = PROPOSE_CHANGE_DEF as unknown as Tool;
+const PROPOSE_MAKE_TOOL = PROPOSE_MAKE_DEF as unknown as Tool;
+/** Said to the agents that have propose_make_change. */
+const MAKE_CHANGE_GUIDE = '- Make (make.com) fixes: read the scenario first (make_scenarios with scenario_id), then propose_make_change: ONE card with the scenario, module, old value → new value and why. Nothing changes in Make until Alex\'s ✅; the engine checks the old values again, keeps the previous version for undo and refuses if anything changed. Activate / deactivate a scenario the same way. Never for deleting a scenario, connections, keys or webhooks (those stay Manual (Alex)); never propose_change for Make.';
 /** How many times a long answer cut by the length limit is continued before it says it was cut short. */
 export const MAX_CONTINUES = 3;
 const ASK_TOOL: Tool = { name: 'ask_agent', description: 'Ask another agent a question or for their part of the work; their answer comes back and the conversation is saved for the owner to read.', input_schema: { type: 'object', properties: { agent: { type: 'string', enum: AGENT_NAMES as unknown as string[] }, question: { type: 'string' } }, required: ['agent', 'question'], additionalProperties: false } };
@@ -314,6 +319,15 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
         return { source: 'Decisions', note: `card ${rec}: needs a card (${hold})`, data: { card: rec, waiting_for: 'Alex\'s Approve on Decisions', steps: steps.length, said: `Made a card instead of doing it now, because ${hold}. It runs on Alex's ✅.` }, card: rec };
       }
       return { source: 'Decisions', note: `card ${rec}: ${steps.length} step(s), waiting for Alex`, data: { card: rec, waiting_for: 'Alex\'s Approve on Decisions', steps: steps.length, said: 'Made a Run Change card. Nothing has run yet: it runs on Alex\'s ✅.' }, card: rec };
+    }
+    case 'propose_make_change': {
+      if (ctx.phone) throw new Error('changes are proposed in chat, not on a phone call');
+      if (!ENGINE_AGENTS.includes(ctx.agent)) throw new Error('Make changes are proposed by the agents with the Make tools (Riley)');
+      const at = needAt(deps.at);
+      const { proposeMakeChange } = await import('../agents/rileyMake.js');
+      const r = await proposeMakeChange(deps.cfg, at as any, input ?? {}, { agent: ctx.agent, by: user.name });
+      if (!ctx.asked && user.role === 'owner') await linkCard(db, { rec: r.rec, threadId: ctx.threadId, agent: ctx.agent, by: user.name }).catch(() => undefined);
+      return { source: 'Decisions', note: `card ${r.rec}: Make scenario "${r.scenarioName}", waiting for Alex`, data: { card: r.rec, waiting_for: 'Alex\'s Approve on Decisions', changes: r.lines, said: 'Made an Apply Make Change card. Nothing has changed in Make yet: it is applied on Alex\'s ✅.' }, card: r.rec };
     }
     case 'emailbison_campaign': return bisonCampaign(needAt(deps.at), deps.cfg, input ?? {});
     case 'emailbison_find': return bisonFind(needAt(deps.at), deps.cfg, input ?? {});
@@ -616,8 +630,11 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const owner = user.role === 'owner';
   // Read-only investigation of the engine, n8n and Make (also on a phone call): the agents that read the engine.
   const investigate = (ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...MAKE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []) as unknown as Tool[];
+  const makeChangeOn = ENGINE_AGENTS.includes(t.agent) && !phone;
+  if (makeChangeOn) stable[0] = `${stable[0]}\n${MAKE_CHANGE_GUIDE}`;
   const extraTools = [
     ...investigate,
+    ...(makeChangeOn ? [PROPOSE_MAKE_TOOL] : []),
     ...(CLOSE_AGENTS.includes(t.agent) ? [CLOSE_LOOKUP_TOOL] : []),
     ...(owner && !asked ? [CHAT_SEARCH_TOOL] : []),
     ...(owner && !asked ? GMAIL_TOOLS : []),

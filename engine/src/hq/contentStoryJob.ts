@@ -354,7 +354,7 @@ function deps(ctx: Parameters<Stage>[0]) {
   return {
     at: createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }),
     frame: createFrameio(ctx.db, cfg),
-    ai: createOpenAIClient({ apiKey: cfg.openAiApiKey, model: STORY_MODEL, baseUrl: cfg.openAiBaseUrl }),
+    ai: createOpenAIClient({ tag: { agent: 'Sienna', job: 'story' }, apiKey: cfg.openAiApiKey, model: STORY_MODEL, baseUrl: cfg.openAiBaseUrl }),
     docs: createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }),
   };
 }
@@ -389,7 +389,7 @@ export function photoTools(ctx: Parameters<Stage>[0], frame: ReturnType<typeof c
     try {
       const c = parsePhotoCheck(await ctx.paid({
         callKey: `photo-check${saved ? '3' : ''}-${p.id}`, provider: 'openai', units: 1,
-        run: async () => ai.responses({ model: STORY_MODEL, reasoning: { effort: 'low' }, input: [{ role: 'user', content: [{ type: 'input_text', text: photoCheckPrompt() }, { type: 'input_image', image_url: refImage }, { type: 'input_image', image_url: await checkImage(b) }] }], text: { format: { type: 'json_object' } } }, 180_000),
+        run: async () => ai.responses({ model: STORY_MODEL, reasoning: { effort: 'low' }, input: [{ role: 'user', content: [{ type: 'input_text', text: photoCheckPrompt() }, { type: 'input_image', image_url: refImage }, { type: 'input_image', image_url: await checkImage(b) }] }], text: { format: { type: 'json_object' } } }, 180_000, 'story photo check'),
         dryRunResult: () => ({}),
       }));
       if (c) await saveCheck(ctx.db, p.id, c, null);
@@ -443,7 +443,7 @@ export const contentStoryStage: Stage = async (ctx) => {
       try {
         const g = parseGuide(await ctx.paid({
           callKey: 'guide', provider: 'openai', units: 1,
-          run: () => ai.responses({ model: STORY_MODEL, input: assetPrompt({ title, source }), text: { format: { type: 'json_object' } } }, 300_000),
+          run: () => ai.responses({ model: STORY_MODEL, input: assetPrompt({ title, source }), text: { format: { type: 'json_object' } } }, 300_000, 'story video asset'),
           dryRunResult: () => ({}),
         }), source);
         if (g && docs.createDoc) {
@@ -476,7 +476,7 @@ export const contentStoryStage: Stage = async (ctx) => {
     const part = storyPart(s(f[SQ.name]), sibIds.length);
     const write = async (callKey: string, fix?: string[]) => parseStoryPlan(await ctx.paid({
       callKey, provider: 'openai', units: 1,
-      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset: video, guide: guideName, fix, date, recent, part }), text: { format: { type: 'json_object' } } }, 300_000),
+      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset: video, guide: guideName, fix, date, recent, part }), text: { format: { type: 'json_object' } } }, 300_000, 'story'),
       dryRunResult: () => ({}),
     }), count, title);
     // Numbers only from the video: one rewrite, then it stops for Alex (2026-12-10).

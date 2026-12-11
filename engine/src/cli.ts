@@ -99,6 +99,9 @@
 //   ask list [--all]      Open asks (--all: done and snoozed too).
 //   ask done <id>         Mark an ask done.
 //   riley-n8n-rollback <System Issue record ID> [--yes] [--force]
+//   riley-make-rollback <rollback id> [--yes] [--force]
+//       Put a Make scenario back as it was before an engine-applied "Apply Make Change" card (the full previous
+//       blueprint is saved in the engine; the id is on the card's result). Without --yes it only says what it would do.
 //   n8n-mcp-all [--yes]   switch "Available in MCP" on for every n8n workflow (without --yes: count only)
 //       Put an n8n workflow back as it was before Riley's engine-applied fix on that issue (the full
 //       previous version is saved in the engine). Without --yes it only says what it would do.
@@ -132,6 +135,7 @@ import { loadConfig } from './config.js';
 import { bookSlot, calendarStatus, openTimes } from './agents/calendar.js';
 import { createPool, migrate } from './db/pool.js';
 import { setUsageSink } from './providers/claude.js';
+import { setOpenAiUsageSink } from './providers/openai.js';
 import { aiUsageSink } from './hq/aiSpend.js';
 import { enqueue, getJob, resume } from './queue.js';
 import { STAGES } from './stages/index.js';
@@ -158,7 +162,7 @@ async function main() {
   const db = createPool(cfg.databaseUrl);
   try {
     await migrate(db);
-    setUsageSink(aiUsageSink(db)); // AI spend: CLI-run Claude calls count too
+    { const usage = aiUsageSink(db); setUsageSink(usage); setOpenAiUsageSink(usage); } // AI spend: CLI-run Claude and OpenAI calls count too
     // Agent area (step 2): CLI commands read and write a moved table in Postgres, like the engine.
     { const { AreaStore, setAgentArea } = await import('./agentArea/store.js'); setAgentArea(new AreaStore(db)); }
     if (cmd === 'portal-code-test') {
@@ -301,6 +305,11 @@ async function main() {
       if (!/^rec[A-Za-z0-9]{14}$/.test(issueId)) throw new Error('usage: riley-n8n-rollback <System Issue record ID rec...> [--yes] [--force]');
       const { rollbackN8nFix } = await import('./agents/rileyN8n.js');
       console.log(await rollbackN8nFix(db, cfg, issueId, { yes: args.includes('--yes'), force: args.includes('--force') }));
+    } else if (cmd === 'riley-make-rollback') {
+      const id = Number(args[0]);
+      if (!Number.isInteger(id) || id < 1) throw new Error('usage: riley-make-rollback <rollback id from the card result> [--yes] [--force]');
+      const { rollbackMakeChange } = await import('./agents/rileyMake.js');
+      console.log(await rollbackMakeChange(db, cfg, id, { yes: args.includes('--yes'), force: args.includes('--force') }));
     } else if (cmd === 'n8n-mcp-all') {
       // Every n8n workflow readable by the n8n connector ("Available in MCP" on). Without --yes it only counts.
       const { n8nMcpAll } = await import('./agents/rileyN8n.js');
@@ -1000,7 +1009,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: requirements-recheck, hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume <id>, campaign-plans, campaign-plan-retry, campaign-plan-stop, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, ppc-billing, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
+      throw new Error('commands: requirements-recheck, hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, riley-make-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume <id>, campaign-plans, campaign-plan-retry, campaign-plan-stop, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, ppc-billing, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

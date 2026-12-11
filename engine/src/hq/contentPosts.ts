@@ -246,7 +246,7 @@ export const contentDistributionStage: Stage = async (ctx) => {
       youtubeUrl, videoUrl, transcript, clips: clips.map((c) => ({ recordId: c.recordId, clipId: c.clipId, name: c.name, url: c.url, hook: c.hook, caption: c.caption, transcript: c.transcript, score: c.score })),
       requestedChannels: wanted, specs, minimumScore: minScore, requestedCount: count,
     };
-    const ai = createOpenAIClient({ apiKey: ctx.cfg.openAiApiKey, model: MODEL, baseUrl: ctx.cfg.openAiBaseUrl });
+    const ai = createOpenAIClient({ tag: { agent: 'Sienna', job: 'distribution posts' }, apiKey: ctx.cfg.openAiApiKey, model: MODEL, baseUrl: ctx.cfg.openAiBaseUrl });
     const answer = await ctx.paid({ callKey: 'drafts', provider: 'openai', units: 1, run: () => ai.responses({ model: MODEL, input: distributionPrompt(specs, context) }, 600_000), dryRunResult: () => ({}) });
     const drafts = parseDrafts(answerText(answer));
     const existing = new Set((await at.list(DISTRIBUTION, `LEFT({Deduplication Key},${id.length + 1})="${id}|"`, [DEDUP], 500)).map((x) => s(x.fields[DEDUP])));

@@ -142,7 +142,7 @@ export const filterGenerateStage: Stage = async (ctx) => {
   const prompt = String(prep[0]?.keywordReviewPrompt ?? '');
   if (!prompt) throw new PermanentError('the keyword review prompt came out empty');
 
-  const ai = createOpenAIClient({ apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiFilterModel, baseUrl: ctx.cfg.openAiBaseUrl });
+  const ai = createOpenAIClient({ tag: { agent: 'Scout', job: 'generate filters' }, apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiFilterModel, baseUrl: ctx.cfg.openAiBaseUrl });
   const reply = await ctx.step('ai-review', () => ctx.paid({
     provider: 'openai', callKey: 'filters-review', units: 1,
     run: async () => ({ text: await ai.text(prompt, ctx.cfg.openAiFilterModel) }),

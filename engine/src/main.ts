@@ -15,12 +15,13 @@ import { startTaskWaits } from './hq/taskWaits.js';
 import { startCardRevisions } from './hq/cardRevise.js';
 import { createAirtableClient } from './providers/airtable.js';
 import { setUsageSink } from './providers/claude.js';
+import { setOpenAiUsageSink } from './providers/openai.js';
 import { startMirror } from './airtable/mirror.js';
 import { startMirrorFiles } from './airtable/mirrorFiles.js';
 import { AreaStore, setAgentArea } from './agentArea/store.js';
 import { startAreaLateRows } from './agentArea/move.js';
 import { startAreaBridge } from './agentArea/bridge.js';
-import { aiUsageSink } from './hq/aiSpend.js';
+import { aiUsageSink, startAiSpendAlert } from './hq/aiSpend.js';
 
 const cfg = loadConfig();
 const db = createPool(cfg.databaseUrl);
@@ -29,8 +30,10 @@ await migrate(db);
 // from there by every Airtable client; nothing is switched by default. The Airtable reader is only the just-moved net.
 const rawAt = cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl, route: false }) : null;
 setAgentArea(new AreaStore(db, { pull: rawAt ? (t, id) => rawAt.get(t, id, []) : undefined }));
-// AI spend (Alex 2026-12-04): every Claude call's tokens, for Ledger's weekly report.
-setUsageSink(aiUsageSink(db));
+// AI spend (Alex 2026-12-04): every Claude call's tokens, for Ledger's weekly report; OpenAI calls too (2026-12-11).
+const usage = aiUsageSink(db);
+setUsageSink(usage);
+setOpenAiUsageSink(usage);
 // Webhook secrets from the hook_secrets table (hooks connect / hooks secret) join the .env ones before anything starts.
 await refreshHookSecrets(db, cfg).catch((e) => console.error(JSON.stringify({ level: 'error', message: 'hook secrets not loaded', err: String(e) })));
 
@@ -48,6 +51,8 @@ const loop = Promise.all(Array.from({ length: workerConcurrency() }, () => workL
 startScheduler(db, cfg, stop.signal);
 startAirtableBridge(db, cfg, stop.signal);
 startDecisions(db, cfg, stop.signal);
+// AI spend alert (Alex 2026-12-11): today's Claude + OpenAI spend over AI_SPEND_ALERT_USD → one Ledger report in HQ a day.
+startAiSpendAlert(db, cfg, stop.signal);
 // HQ phone notifications (Web Push): the watch loop, every minute while a device has them on.
 startPushLoop(db, cfg, stop.signal);
 // Urgent phone calls to Alex's mobile (Twilio), every minute; off unless URGENT_CALLS=on and Twilio is set up.

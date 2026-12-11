@@ -38,7 +38,7 @@ export async function buildProfile(ctx: JobContext, listId: string, t: ThesisInp
   const hash = profileHash(t, filters);
   // A dry run never calls the AI and never saves a profile.
   if (ctx.dryRun) return { ...codeProfile(input), notes: 'dry run: code-only preview, not saved' };
-  const ai = createOpenAIClient({ apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiModel, baseUrl: ctx.cfg.openAiBaseUrl });
+  const ai = createOpenAIClient({ tag: { agent: 'Scout', job: 'list profile' }, apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiModel, baseUrl: ctx.cfg.openAiBaseUrl });
   let profile: ListProfile;
   if (!ai.configured || (!t.thesis && !t.targeting && !t.clientContext)) {
     profile = { ...codeProfile(input), notes: ai.configured ? 'no thesis or client context given' : 'no OpenAI key on the server: code-only profile' };

@@ -771,6 +771,23 @@ CREATE TABLE IF NOT EXISTS riley_n8n_rollbacks (
   rolled_back_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS riley_n8n_rollbacks_issue ON riley_n8n_rollbacks (issue_id, id DESC);
+-- Riley: Make (make.com) changes through Alex's card (Alex 2026-12-11). Before an engine save the full previous
+-- blueprint and the on/off state are kept here, so riley-make-rollback <id> can put the scenario back.
+CREATE TABLE IF NOT EXISTS riley_make_rollbacks (
+  id             BIGSERIAL PRIMARY KEY,
+  decision_id    TEXT NOT NULL,
+  scenario_id    TEXT NOT NULL,
+  scenario_name  TEXT NOT NULL DEFAULT '',
+  job_id         BIGINT,
+  op             TEXT NOT NULL,
+  previous       JSONB NOT NULL,
+  change         JSONB NOT NULL,
+  was_active     BOOLEAN NOT NULL DEFAULT false,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  applied_at     TIMESTAMPTZ,
+  rolled_back_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS riley_make_rollbacks_scenario ON riley_make_rollbacks (scenario_id, id DESC);
 -- Riley: switch off old n8n workflows the engine replaces (Alex 2026-11-29: the Apify scrapers off for now; the
 -- duplicates in automations/n8n-map-2026-11-29.md). One card per list, ever (riley_n8n_off_cards). On Alex's ✅ each
 -- workflow is DEACTIVATED (never deleted), one by one, and the outcome is kept here (was it on before, why it failed).
@@ -2011,6 +2028,10 @@ CREATE TABLE IF NOT EXISTS ai_usage (
   web_searches        INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ai_usage_at ON ai_usage (at);
+-- OpenAI calls too (Alex 2026-12-11): images made, audio seconds heard (speech to text), characters read aloud (text to speech).
+ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS images INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS audio_seconds REAL NOT NULL DEFAULT 0;
+ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS characters INTEGER NOT NULL DEFAULT 0;
 -- 2026-12-04: the portal feedback already on the Campaign when approval 2 sent it to the client (old rounds are not a new answer).
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS portal_feedback_seen TEXT;
 
