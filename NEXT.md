@@ -1,5 +1,10 @@
 # Where we are (update this at the end of every session)
 
+## Instagram stories go live Mon 2026-12-14 (set up 2026-12-11)
+- Dec 14 to 23 stories approved: 9 sequences, 45 frames, 9:00 AM to 5:00 PM ET. Check after 9:00 AM ET Mon Dec 14 that frame 1 of "The Eight Check Gate" is Posted.
+- Instagram login is a Facebook login (EAA, Facebook Login for Business), so the engine needs `IG_API_URL=https://graph.facebook.com/v24.0` (added 2026-12-11). Checked: account id 17841402158373176 = alexander.woung; instagram_content_publish granted.
+- **Renew before ~2027-02-08:** it is a personal Facebook login (about 60 days), and the engine only renews Instagram-style logins. No pages_show_list permission, so a never-expiring page login can't be pulled from it. Before then: a new login in .env, or build Facebook renewal (needs the Meta app id and secret).
+
 ## NEXT (Alex 2026-12-11): agents that work like real employees
 1. Step 1 building now: no small lookup cap for any agent, search inside every n8n workflow, Make connected to HQ read-only (Alex adds MAKE_API_TOKEN on the server).
 2. Step 2: one brain per agent. The daily repair run and chat Riley share one memory (Alex: "if I ask Riley what did you fix the other day, it should know"). Every HQ agent runs on the same full setup as Claude Code, knows who it reports to and who it talks to.
