@@ -6,8 +6,11 @@
 // Ada can ask another agent (ask_agent); that conversation is saved
 // as its own Ada ↔ agent thread that can be opened. Answers name their sources; when unsure the
 // agent says "here's what I found" and who should handle it.
-// Cost guard: at most HQ_CHAT_MAX_ROUNDS tool rounds and HQ_CHAT_MAX_TOKENS output tokens per call,
-// at most 2 ask_agent calls per answer, no ask_agent inside an asked agent, tool results capped.
+// Runaway guard (Alex 2026-12-11: "If the lookups cause all these problems, get rid of it... All agents need to be able
+// to be smart"): every agent on every surface (typed, phone call, team members) may use up to HQ_CHAT_MAX_ROUNDS (40)
+// tool rounds per answer, so it can investigate like a capable person in one message. Voice keeps its quick
+// VOICE_MAX_ROUNDS (4) for speed and hands a deeper check to a typed reply in the same chat. HQ_CHAT_MAX_TOKENS
+// output tokens per call, at most MAX_ASKS ask_agent calls per answer, asks at most MAX_ASK_DEPTH deep, tool results capped.
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
@@ -44,7 +47,9 @@ import { GOOGLE_CHAT_READ_TOOL, googleChatRead } from './googleChat.js';
 import { linkCard } from './cardChat.js';
 import { PROPOSE_CHANGE_TOOL as PROPOSE_CHANGE_DEF } from '../agents/runChange.js';
 import { BISON_TOOLS, bisonCampaign, bisonFind, bisonGet, bisonWorkspace } from './chatBison.js';
-import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSearch, engineDeploy, engineErrors, engineJob, engineLogs, engineQueue, engineSql, n8nExecutions, n8nWorkflows } from './chatEngine.js';
+import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSearch, engineDeploy, engineErrors, engineJob, engineLogs, engineQueue, engineSql, n8nExecutions, n8nScan, n8nWorkflows } from './chatEngine.js';
+// Make, read only (Alex 2026-12-11): the same agents as the n8n tools.
+import { MAKE_TOOLS, makeExecutions, makeScenarios } from './chatMake.js';
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
 import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
@@ -119,16 +124,27 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     '- Name things the way Alex sees them in HQ: a card by its title and how long ago it was made ("the older one, 24 minutes ago"), a campaign by client and campaign name. Never show him a record ID (rec…), card ID, job number or task number (Alex, 2026-12-07).',
     '- Client feedback on approved copy: change only what the client asked; keep every other word exactly as it was. Only if a requested change breaks the rest of the email (a sentence no longer fits, the CTA contradicts it) adjust just the words needed, and say which and why. Before making the card, read each final email top to bottom as the prospect would: a repeated phrase, a contradiction or a closing that no longer fits is yours to fix. Other ideas go in a separate list for Alex, never into the card. Understand why the client wants it and note it for the next campaign. Follow rules like this quietly: never label a card title or answer with the rule ("smallest change", "5 points only"); just say what changes (Alex, 2026-12-07).',
     '- If a narrow tool doesn\'t have it, use airtable_lookup / emailbison_* before saying you can\'t find it. Never tell Alex to look it up himself if the data is in the records or EmailBison.',
-    '- Use every read tool you have (the records, EmailBison, Close, the engine, n8n, chat history) before you ever say "I can\'t" or "I don\'t have access". Say "I can\'t" only for what no tool reads, and say which tool would be needed.',
+    '- Use every read tool you have (the records, EmailBison, Close, the engine, n8n, Make, chat history) before you ever say "I can\'t" or "I don\'t have access". Say "I can\'t" only for what no tool reads, and say which tool would be needed.',
+    INVESTIGATE_RULE,
     '- Only Alex\'s own tap on Approve approves a Decision card. You never approve, reject or change a card, and never say one is approved unless he tapped it.',
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     !asked ? '- If an agent you asked says your message was cut off or they could not see part of it, ask again with the missing part (split it into two asks if needed) before you act or make a card. Never make a card on a half review (Alex, 2026-12-07).' : '',
     agent !== 'Ada' && !asked ? '- When part of the request is another agent\'s area (Riley: n8n / Make / Airtable automations; Atlas: campaigns and client accounts; Echo: replies; Ledger: money; Cole: sales; Scout: lists; Scribe: copy; Sienna: content; Ada: anything across the team), ask them with ask_agent (at most 2 per answer) and give the owner one short answer saying who answered. Like coworkers: never tell the owner to go ask someone you can ask yourself. They do not see attached files: put what matters in your question.' : '',
-    '- You have full read access to Dulcy\'s systems and ALL their history (Alex 2026-12-02: "agents work like employees"). Answer from the data, never "I don\'t know" or "we would need to run a test" before you have looked: use airtable_query to count / sum / compare over every row (any date range), airtable_lookup to read rows, emailbison_get for anything in EmailBison (campaign copy: /api/campaigns/{id}/sequence-steps), slack_read for what clients said in Slack, fathom_meetings for recorded calls (links, summaries, transcripts: search it before saying a call has no recording), close_lookup for sales, and api_read for ANYTHING else in any connected system (Close texts and calls, Xero, Mercury, Google, DiscoLike, LeadMagic, MillionVerifier, Cheap Inboxes, OpusClip, Frame.io, Typefully). If a system is connected, you can use it: never say you don\'t have access to it. When no field labels what was asked, work it out from the data and say how: e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable ({KEYWORD}, {HERO_PRODUCT}, any {VAR} other than {FIRST_NAME}/{COMPANY}) vs not, comparing their replies and interested per email sent. Give the numbers, how you split them, and how sure you are.',
+    '- You have full read access to Dulcy\'s systems and ALL their history (Alex 2026-12-02: "agents work like employees"). Answer from the data, never "I don\'t know" or "we would need to run a test" before you have looked: use airtable_query to count / sum / compare over every row (any date range), airtable_lookup to read rows, emailbison_get for anything in EmailBison (campaign copy: /api/campaigns/{id}/sequence-steps), slack_read for what clients said in Slack, fathom_meetings for recorded calls (links, summaries, transcripts: search it before saying a call has no recording), close_lookup for sales, and api_read for ANYTHING else in any connected system (Close texts and calls, Xero, Mercury, Google, DiscoLike, LeadMagic, MillionVerifier, Cheap Inboxes, OpusClip, Frame.io, Typefully, Make). If a system is connected, you can use it: never say you don\'t have access to it. When no field labels what was asked, work it out from the data and say how: e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable ({KEYWORD}, {HERO_PRODUCT}, any {VAR} other than {FIRST_NAME}/{COMPANY}) vs not, comparing their replies and interested per email sent. Give the numbers, how you split them, and how sure you are.',
     !asked ? '- To CHANGE anything (create / update / delete an Airtable record, any EmailBison write such as resume, pause or add leads, or start an engine job such as verifying a list), use propose_change with the exact steps: it makes ONE card that runs on Alex\'s ✅. Exception (Alex 2026-12-10): when the owner\'s own message asks for one exact, simple change (add a domain or email to a do-not-contact / block list, fix a field, add a note, tag a lead), set do_now: true and it is done at once with no card; say "Done". Keep a card for anything Alex should review: lead lists, campaigns, copy, offers, plans, anything you suggested yourself, sends, launches, pauses, deletes, money and big batches. Never say you cannot do something your systems can do; never ask Alex to click through it himself; never leave an approved card with nothing to run. Work like an employee with full access: if a tool you have can get it done, do it; do not stop at "I can\'t". Campaign actions go through the engine buttons, so every guard runs: on the Campaigns row set "Runs on Engine" = true and "Engine Action" = "Pause Campaign" / "Launch Campaign" / "Update Senders" (after setting Email Accounts); a client approval in Client Review is "Campaign Approval Source" = "Client approved".' : '',
     !asked ? '- Say exactly what happened. Never write "sent", "asked", "done" or "moved" unless a tool you called in this answer did it and said so. A note written on a record is "I left a note on …", not "I sent it". If nothing you have can do it, say "I can\'t do X" and who or what can.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
 }
+
+/**
+ * Investigate like a capable person (Alex 2026-12-11, after Riley could not answer "where do we use GPT 5?": its n8n
+ * search read names only and HQ had no Make). Every agent, every chat.
+ */
+export const INVESTIGATE_RULE = [
+  '- Investigate before you answer (Alex 2026-12-11: "All agents need to be able to be smart"). You have up to 40 look-ups per answer: use as many as the question needs, like a capable person checking every system, then answer once with what you found.',
+  '- Search contents, not just names: a workflow, scenario, campaign or record name often does not say what it does. For "where do we use X?" / "what calls X?" / "is X used anywhere?", scan inside everything: n8n_scan (every n8n workflow\'s nodes and settings), make_scenarios with search (every Make blueprint), engine_sql / engine_logs for the engine, airtable_query for the records. Then list every place you found it, active or not.',
+  '- Never answer "I can\'t check" or "I don\'t have access" when a tool you have can check it. If something truly cannot be reached (a system not connected, a tool error), say exactly what and what Alex must do to fix it (e.g. "Make is not connected: add MAKE_API_TOKEN on the server"), in the FIRST line of your answer, then give everything you could check.',
+].join('\n');
 
 const TOOLS: Tool[] = [
   { name: 'list_clients', description: 'Active Dulcy clients (name, status, type) from Airtable Workspace IDs.', input_schema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -296,7 +312,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     }
     case 'emailbison_campaign': return bisonCampaign(needAt(deps.at), deps.cfg, input ?? {});
     case 'emailbison_find': return bisonFind(needAt(deps.at), deps.cfg, input ?? {});
-    case 'engine_job': case 'engine_errors': case 'engine_queue': case 'engine_logs': case 'engine_deploy': case 'n8n_executions': case 'n8n_workflows': case 'engine_sql': {
+    case 'engine_job': case 'engine_errors': case 'engine_queue': case 'engine_logs': case 'engine_deploy': case 'n8n_executions': case 'n8n_workflows': case 'n8n_scan': case 'make_scenarios': case 'make_executions': case 'engine_sql': {
       if (!ENGINE_AGENTS.includes(ctx.agent)) throw new Error('engine tools are not available to this agent');
       const who = { owner: canSeeMoney(user) };
       if (name === 'engine_job') return engineJob(db, who, input ?? {});
@@ -306,6 +322,9 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (name === 'engine_deploy') return engineDeploy(db, deps.cfg);
       if (name === 'n8n_executions') return n8nExecutions(deps.cfg, input ?? {});
       if (name === 'n8n_workflows') return n8nWorkflows(deps.cfg, input ?? {});
+      if (name === 'n8n_scan') return n8nScan(deps.cfg, input ?? {});
+      if (name === 'make_scenarios') return makeScenarios(deps.cfg, input ?? {});
+      if (name === 'make_executions') return makeExecutions(deps.cfg, input ?? {});
       return engineSql(db, who, input ?? {});
     }
     case 'gmail_search': case 'gmail_thread': {
@@ -460,7 +479,8 @@ export interface TurnInput {
   files?: number[];
   /**
    * Phone call (urgentTalk.ts, Alex 2026-11-30): Alex talks back on an urgent call. This text is added to the
-   * instructions; only the read-only look-ups are offered (no cards, plans, files or asks) and at most 2 rounds.
+   * instructions; only the read-only look-ups are offered (no cards, plans, files, writes or asks), with the same
+   * HQ_CHAT_MAX_ROUNDS as typed chat and the owner's strong model (Alex 2026-12-11; was 2 rounds on the light model).
    */
   phone?: string;
   /**
@@ -468,7 +488,27 @@ export interface TurnInput {
    * the thread with that message as its context; a reply to a reply goes under the same top-level message.
    */
   replyTo?: number;
+  /**
+   * A typed full check of the question just answered by voice (Alex 2026-12-11): voice stays quick (VOICE_MAX_ROUNDS)
+   * and hands a deeper check to this typed reply in the same chat. No new question is saved. Set by chatTurn itself.
+   */
+  followUp?: boolean;
 }
+/** Voice keeps its quick look-up count (latency); a deeper check goes to a typed reply (Alex 2026-12-11). */
+export const VOICE_MAX_ROUNDS = 4;
+/**
+ * The model and look-up rounds of one chat turn (Alex 2026-12-11: no small caps). Every agent and surface gets
+ * HQ_CHAT_MAX_ROUNDS (40); voice keeps its quick VOICE_MAX_ROUNDS. The owner's chats, typed and phone calls, use the
+ * strong model; voice and team members the light one. Pure.
+ */
+export function turnLimits(cfg: Pick<Config, 'hqChatMaxRounds'>, role: string, t: { voice?: boolean; phone?: string }): { strong: boolean; maxRounds: number } {
+  const all = Math.max(1, Math.trunc(Number(cfg.hqChatMaxRounds) || 40));
+  return { strong: role === 'owner' && !t.voice, maxRounds: t.voice ? Math.min(VOICE_MAX_ROUNDS, all) : all };
+}
+/** What the voice agent is told when its quick look-ups run out: say what it found and that a typed reply follows. */
+export const VOICE_HANDOFF = 'You have used the quick look-ups a spoken answer allows. In one or two short spoken sentences say what you found so far, then say you are handing the full check to a typed reply in this chat, which follows in a minute or two. Never say you can\'t check it.';
+/** What the typed follow-up is told (it answers the same question in writing). */
+export const FOLLOW_UP_ASK = 'Your spoken answer above handed this question to a typed reply for the full check. Do the full check now with your tools (as many look-ups as it needs) and answer the question above in writing in this chat: result first. Do not repeat the spoken answer.';
 /**
  * Voice streaming (2026-11-28): onText gets the answer's text as it is written (each round's text; a
  * model that does not stream hands its whole text over at the end of the round), onRoundEnd fires when
@@ -487,15 +527,18 @@ export const VOICE_GUIDE = [
   '- If you need to look something up first, you may start with one very short lead-in (for example "Let me check the campaigns."), then look it up. No other filler, no "Great question".',
   '- Voice never approves, sends, launches, pauses or spends. If asked to, say it is waiting as a card in Decisions (or the right screen) for the owner to press, and do nothing else.',
   '- If the question needs a long answer, give the one-line headline and offer to put the detail in the chat.',
+  '- Voice answers stay quick (a few look-ups). A question that needs a deeper check (e.g. "where do we use X" across n8n and Make) is handed to a typed reply in this chat when your quick look-ups run out: say so then. Never say you can\'t check something a tool can check.',
 ].join('\n');
 
 /** One chat turn: save the question, run the agent with its read-only tools, save and return the answer. */
-export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage; notes: string[]; replyTo: number | null }> {
+export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage; notes: string[]; replyTo: number | null; handoff: Promise<void> | null }> {
   const { db, cfg, user } = deps;
-  // The owner's own typed chats (and the agents they ask) use the strong model and more look-ups (Alex 2026-12-10:
-  // "when I talk to an agent it should almost be as smart as talking to you"). Voice and phone stay fast.
-  const ownerDeep = user.role === 'owner' && !t.phone && !t.voice;
-  const model = deps.model ?? defaultModel(cfg, ownerDeep);
+  // The owner's own chats, typed and on a phone call (and the agents they ask), use the strong model (Alex 2026-12-10:
+  // "when I talk to an agent it should almost be as smart as talking to you"; 2026-12-11: phone too). Voice stays fast.
+  const { strong, maxRounds } = turnLimits(cfg, user.role, t);
+  const model = deps.model ?? defaultModel(cfg, strong);
+  const followUp = Boolean(t.followUp) && !t.voice && !t.phone && !t.askedBy;
+  if (followUp && !t.threadId) throw Object.assign(new Error('a typed follow-up needs its chat'), { status: 400 });
   if (!canTalkTo(user, t.agent)) throw Object.assign(new Error(`${t.agent} is owner-only`), { status: 403 });
   const asked = Boolean(t.askedBy);
   const fileIds = !asked && user.role === 'owner' ? (t.files ?? []) : [];
@@ -521,7 +564,8 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     threadId = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, parent_id, title) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
       [user.id, t.agent, t.askedBy ?? 'user', t.parentId ?? null, titleText])).rows[0].id);
   }
-  const question = await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], replyTo: root?.id ?? null, ...(t.voice ? { usage: { via: 'voice' } } : t.phone ? { usage: { via: 'phone' } } : {}) });
+  const question = followUp ? await lastQuestion(db, threadId, t.message)
+    : await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], replyTo: root?.id ?? null, ...(t.voice ? { usage: { via: 'voice' } } : t.phone ? { usage: { via: 'phone' } } : {}) });
   await attachToMessage(db, fileIds, threadId, question.id);
   // The main chat leaves thread replies out; a thread is its own replies, after the message it hangs under.
   const pastRows = (await db.query(`SELECT id, role, text, proactive, tools, created_at FROM (SELECT id, role, text, proactive, tools, created_at FROM hq_chat_messages
@@ -535,6 +579,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const read = await modelBlocks(db, cfg, fileTurns);
   const notes = read.get(question.id)?.notes ?? [];
   const messages = history(root ? [{ role: 'user', text: await threadPreface(db, threadId, root) }, ...past] : past, new Map([...read].map(([k, v]) => [k, v.blocks])));
+  if (followUp) messages.push({ role: 'user', content: FOLLOW_UP_ASK });
   // Reactions on the messages the agent sees (Alex 2026-11-30): feedback for this turn, never approval.
   const lastAnswer = past.filter((r) => r.role === 'assistant').at(-1);
   const reactions = asked ? '' : await reactionContext(db, [...(root ? [root.id] : []), ...past.map((r) => r.id)], t.agent, lastAnswer?.created ?? null);
@@ -555,8 +600,10 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const queueOn = writesOn && QUEUE_AGENTS.includes(t.agent) && (user.role === 'owner' || user.role === 'member');
   if (queueOn) stable[0] = `${stable[0]}\n${queueDraftsGuide()}\n${reviewGuide()}`;
   const owner = user.role === 'owner';
+  // Read-only investigation of the engine, n8n and Make (also on a phone call): the agents that read the engine.
+  const investigate = (ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...MAKE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []) as unknown as Tool[];
   const extraTools = [
-    ...(ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []),
+    ...investigate,
     ...(CLOSE_AGENTS.includes(t.agent) ? [CLOSE_LOOKUP_TOOL] : []),
     ...(owner && !asked ? [CHAT_SEARCH_TOOL] : []),
     ...(owner && !asked ? GMAIL_TOOLS : []),
@@ -567,7 +614,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
-  const tools = phone ? [...TOOLS] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...((t.depth ?? 0) < MAX_ASK_DEPTH && !phone ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : []), ...(cardsOn && SCRIPT_NOTE_AGENTS.includes(t.agent) ? [SCRIPT_NOTE_TOOL as unknown as Tool] : [])];
+  const tools = phone ? [...TOOLS, ...investigate] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...((t.depth ?? 0) < MAX_ASK_DEPTH && !phone ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : []), ...(cardsOn && SCRIPT_NOTE_AGENTS.includes(t.agent) ? [SCRIPT_NOTE_TOOL as unknown as Tool] : [])];
   // Contracts (Alex 2026-12-03): Cole, in Alex's own chat: resend / void / change and resend, each ONE card.
   if (cardsOn) {
     const C = await import('./contractActions.js'); // loaded on use: contracts.ts → sales → … → chat.ts would be a cycle
@@ -585,7 +632,8 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];
-  const maxRounds = phone ? Math.min(2, Math.max(0, cfg.hqChatMaxRounds)) : Math.max(0, ownerDeep ? Math.max(cfg.hqChatMaxRounds, cfg.hqChatOwnerMaxRounds) : cfg.hqChatMaxRounds);
+  // One runaway guard for everyone (maxRounds above); voice keeps its quick 4 and hands the rest to a typed reply.
+  let handOff = false;
   // An empty reply is asked for once more (Alex 2026-12-02: Atlas answered "No answer." after reading the GMG tasks).
   let nudged = false;
   // A long answer (e.g. Scribe rewriting two campaigns) that hits the length limit is continued, up to MAX_CONTINUES
@@ -593,6 +641,14 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const parts: string[] = []; let continues = 0;
   for (let round = 0; ; round++) {
     const lastRound = round >= maxRounds || nudged;
+    if (t.voice && !asked && round >= maxRounds && !nudged && !handOff) {
+      // Voice ran out of quick look-ups while still checking: it says so, and a typed reply does the full check.
+      handOff = true;
+      const note = { type: 'text' as const, text: VOICE_HANDOFF };
+      const tail = messages.at(-1);
+      if (tail?.role === 'user') { if (Array.isArray(tail.content)) (tail.content as any[]).push(note); else tail.content = [{ type: 'text', text: String(tail.content) }, note] as any; }
+      else messages.push({ role: 'user', content: [note] as any });
+    }
     let streamed = false;
     const onText = live?.onText ? (d: string) => { streamed = true; live.onText!(d); } : undefined;
     const res = await model(stable, varying, messages, lastRound ? [] : tools, Math.max(256, cfg.hqChatMaxTokens), onText ? { onText } : undefined);
@@ -681,7 +737,18 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const reply = await saveMessage(db, { threadId, role: 'assistant', author: t.agent, text: finalText, sources: [...sources], tools: used, usage, replyTo: root?.id ?? null });
   if (ctx.outFiles.length) await db.query(`UPDATE hq_chat_files SET message_id=$2, thread_id=$3 WHERE id = ANY($1::bigint[])`, [ctx.outFiles.map((f) => f.id), reply.id, threadId]);
   const qFiles = fileIds.length ? (await filesForMessages(db, [question.id])).get(question.id) ?? [] : [];
-  return { threadId, agent: t.agent, question: { ...question, files: qFiles }, reply: { ...reply, files: ctx.outFiles }, notes, replyTo: root?.id ?? null };
+  // The typed full check runs after the spoken answer is saved, in the same chat (it shows when it is done).
+  const handoff = handOff ? chatTurn(deps, { agent: t.agent, message: t.message, threadId, followUp: true }).then(() => undefined, (e) => {
+    console.error(JSON.stringify({ level: 'warn', message: 'voice hand-off to a typed reply failed', err: String((e as Error).message ?? e).slice(0, 300) }));
+  }) : null;
+  return { threadId, agent: t.agent, question: { ...question, files: qFiles }, reply: { ...reply, files: ctx.outFiles }, notes, replyTo: root?.id ?? null, handoff };
+}
+
+/** The question a typed follow-up answers: the chat's last question (the one just answered by voice). */
+async function lastQuestion(db: Db, threadId: number, fallback: string): Promise<SavedMessage> {
+  const r = (await db.query(`SELECT id, author, text, created_at FROM hq_chat_messages WHERE thread_id=$1 AND role='user' AND reply_to IS NULL ORDER BY id DESC LIMIT 1`, [threadId])).rows[0];
+  if (!r) throw Object.assign(new Error('no question to follow up in this chat'), { status: 404 });
+  return { id: Number(r.id), threadId, role: 'user', author: String(r.author), text: String(r.text ?? fallback), sources: [], tools: [], created: new Date(r.created_at).toISOString(), replyTo: null };
 }
 
 /**

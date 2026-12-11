@@ -393,7 +393,7 @@ test('Echo: "ready to sign, send the contract" → one urgent call item for Alex
   assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
   const rows = (await db.query(`SELECT type, agent, dedupe_key, what, need, link, ref, status FROM hq_urgent_calls`)).rows;
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].type, 'ready_to_sign'); assert.equal(rows[0].agent, 'Echo'); assert.equal(rows[0].link, `thread/${ROW}`); assert.equal(rows[0].ref, ROW);
+  assert.equal(rows[0].type, 'ready_to_sign'); assert.equal(rows[0].agent, 'Cole'); assert.equal(rows[0].link, `thread/${ROW}`); assert.equal(rows[0].ref, ROW);
   assert.match(rows[0].what, /^Jane Doe at Acme, from the .+ campaign, says they're ready to sign and want to get started/);
   assert.match(rows[0].need, /reply is waiting for your approval/);
   // Not ready yet (even with Echo's flag), Echo not sure, or calls off on the server: nothing.

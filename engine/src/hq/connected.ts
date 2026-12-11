@@ -92,6 +92,11 @@ export const SERVICES: Record<string, Service> = {
       return t ? { base: cfg.frameioApiUrl, headers: { authorization: `Bearer ${t}` } } : null;
     },
   },
+  make: {
+    label: 'Make (automations)', writes: false,
+    about: 'scenarios, blueprints, run logs (GET /scenarios?teamId=…, /scenarios/{id}/blueprint, /scenarios/{id}/logs). make_scenarios (search inside every blueprint) and make_executions are the easy way',
+    connect: async (_db, cfg) => (cfg.makeApiToken ? { base: cfg.makeBaseUrl, headers: { authorization: `Token ${cfg.makeApiToken}` } } : null),
+  },
   typefully: {
     label: 'Typefully (social posts)', writes: true,
     about: `drafts and scheduled posts (GET /v2/social-sets/{id}/drafts)`,
