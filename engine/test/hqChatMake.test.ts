@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.js';
-import { MAKE_NOT_CONNECTED, MAKE_TOOLS, _setChatMakeFetch, flatModules, logStatus, makeExecutions, makeScenarios } from '../src/hq/chatMake.js';
+import { MAKE_NOT_CONNECTED, MAKE_TOOLS, MAKE_RETRIES, _setChatMakeFetch, _setMakeSleep, flatModules, logStatus, makeExecutions, makeScenarios } from '../src/hq/chatMake.js';
 import { SERVICES } from '../src/hq/connected.js';
 import { INVESTIGATE_RULE, VOICE_MAX_ROUNDS, turnLimits } from '../src/hq/chat.js';
 
@@ -136,4 +136,20 @@ test('make (pure): log status, flat modules; tools are read-only; Make is in the
   assert.deepEqual(MAKE_TOOLS.map((t) => t.name), ['make_scenarios', 'make_executions']);
   assert.equal(SERVICES.make.label, 'Make (automations)');
   assert.equal(SERVICES.make.writes, false);
+});
+
+test('make: a 429 (too fast) waits Retry-After and tries again; still 429 after the retries = a clear error, nothing else called', async () => {
+  const waits: number[] = []; _setMakeSleep(async (ms) => { waits.push(ms); });
+  let n = 0;
+  _setChatMakeFetch((async () => (++n <= 2
+    ? new Response('slow down', { status: 429, headers: { 'retry-after': '3' } })
+    : new Response(JSON.stringify({ response: { blueprint: { flow: [{ id: 1, module: 'openai-gpt-3:CreateCompletion', mapper: { model: 'gpt-5.6-luna' } }] } } })))) as any);
+  const one = await makeScenarios(C, { scenario_id: '101' });
+  assert.equal((one.data as any).modules[0].mapper.model, 'gpt-5.6-luna');
+  assert.deepEqual(waits, [3000, 3000]);
+  n = 0; waits.length = 0;
+  _setChatMakeFetch((async () => { n++; return new Response('slow down', { status: 429 }); }) as any);
+  await assert.rejects(makeScenarios(C, { scenario_id: '101' }), /rate limit/);
+  assert.equal(n, MAKE_RETRIES + 1);
+  _setChatMakeFetch(undefined); _setMakeSleep(undefined);
 });

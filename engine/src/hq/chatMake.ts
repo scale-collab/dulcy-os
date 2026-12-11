@@ -15,10 +15,22 @@ let makeFetch: typeof fetch | undefined;
 /** Tests: a fake fetch for the Make API. */
 export function _setChatMakeFetch(f: typeof fetch | undefined): void { makeFetch = f; }
 
+let makeSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Tests: skip the real waits. */
+export function _setMakeSleep(f: ((ms: number) => Promise<void>) | undefined): void { makeSleep = f ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))); }
+/** Make answers 429 when read too fast (Riley's first scan, 2026-12-11: 20 scenarios unread). Waits Retry-After (1-10 s) and tries again, up to 4 times. */
+export const MAKE_RETRIES = 4;
 async function makeGet(cfg: MakeCfg, path: string): Promise<any> {
-  const r = await (makeFetch ?? fetch)(`${cfg.makeBaseUrl.replace(/\/+$/, '')}${path}`, { method: 'GET', headers: { authorization: `Token ${cfg.makeApiToken}`, accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
-  if (!r.ok) throw new Error(`Make ${path.split('?')[0]}: HTTP ${r.status}${r.status === 401 || r.status === 403 ? ' (the MAKE_API_TOKEN is refused or lacks scenarios:read)' : ''}`);
-  return r.json();
+  for (let attempt = 0; ; attempt++) {
+    const r = await (makeFetch ?? fetch)(`${cfg.makeBaseUrl.replace(/\/+$/, '')}${path}`, { method: 'GET', headers: { authorization: `Token ${cfg.makeApiToken}`, accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
+    if (r.status === 429 && attempt < MAKE_RETRIES) {
+      const after = Number(r.headers.get('retry-after'));
+      await makeSleep(Math.min(10_000, Math.max(1_000, Number.isFinite(after) && after > 0 ? after * 1000 : 1_500 * (attempt + 1))));
+      continue;
+    }
+    if (!r.ok) throw new Error(`Make ${path.split('?')[0]}: HTTP ${r.status}${r.status === 401 || r.status === 403 ? ' (the MAKE_API_TOKEN is refused or lacks scenarios:read)' : r.status === 429 ? ' (Make rate limit, still busy after retries)' : ''}`);
+    return r.json();
+  }
 }
 const notConnected = (source: string) => ({ source, note: 'Make is not connected', data: { connected: false, message: MAKE_NOT_CONNECTED } });
 /** A Make id: digits only. */
@@ -84,8 +96,8 @@ export async function makeScenarios(cfg: MakeCfg, input: { scenario_id?: unknown
       if (hits.length < SCAN_MAX_HITS) hits.push({ scenario: String(s.name ?? ''), id, status: scenarioStatus(s), ...h });
     };
     // A few blueprints at a time (Make rate limits per minute; 400 scenarios at most).
-    for (let i = 0; i < list.length; i += 4) {
-      const batch = list.slice(i, i + 4);
+    for (let i = 0; i < list.length; i += 2) { // 2 at a time: Make limits read speed
+      const batch = list.slice(i, i + 2);
       const got = await Promise.all(batch.map(async (s) => {
         try { return { s, bp: (await makeGet(cfg, `/scenarios/${makeId(s.id)}/blueprint`))?.response?.blueprint ?? {} }; } catch (e) { unread.push(`${s.name} (${makeId(s.id)}): ${String((e as Error).message).slice(0, 80)}`); return null; }
       }));
