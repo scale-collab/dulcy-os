@@ -358,14 +358,14 @@ export function pausedCampaigns(body: string): { client: string; name: string; i
 /** The text's list: "<n> campaign(s) auto-paused for bounces over 4%:" then "• Client — Name (id): 6.61%" per campaign. Pure. */
 export function pausedList(named: { client: string; name: string; id: string; bounce: string }[]): string {
   const head = `${named.length} campaign${named.length === 1 ? '' : 's'} auto-paused for bounces over 4%:`;
-  const line = (c: (typeof named)[number]) => `• ${c.client ? `${c.client} — ` : ''}${c.name.replace(/\s+/g, ' ').slice(0, 90).trim()} (${c.id}): ${c.bounce}%`;
+  const line = (c: (typeof named)[number]) => `• ${c.client ? `${c.client} · ` : ''}${c.name.replace(/\s+/g, ' ').slice(0, 90).trim()} (${c.id}): ${c.bounce}%`;
   return [head, ...named.map(line)].join('\n');
 }
 
 /** One paused campaign said out loud: client, a short name, the number and the bounce. Pure. */
 export function spokenCampaign(c: { client: string; name: string; id: string; bounce: string }): string {
   const short = c.name.replace(/,?\s*(USA|US\/UK\/CA|US|DiscoLike|Discolike)\b/g, '').replace(/\s{2,}/g, ' ').slice(0, 70).trim();
-  return `${c.client ? `${c.client}, ` : ''}${short}, campaign ${c.id}, at ${c.bounce} percent`;
+  return `${c.client ? `${c.client} · ` : ''}${short}, campaign ${c.id}, at ${c.bounce} percent`;
 }
 
 /** Campaign auto-paused for bounces, or a launch refused (live urgent reports of the last 2 hours). */

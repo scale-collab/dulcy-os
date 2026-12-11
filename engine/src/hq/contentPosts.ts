@@ -25,6 +25,7 @@ import { CLIPS, KL, XF, _resetContentCache } from './content.js';
 import { DF, DISTRIBUTION } from './contentActions.js';
 import { JF } from './contentJobs.js';
 import { RF, currentReview, defaultFinalClipId, type Snapshot } from './contentReview.js';
+import { noDashes } from '../noDashes.js';
 
 export const MODEL = 'gpt-5.6';
 export const SCHEDULE_RECORD = 'opusclip';
@@ -111,7 +112,7 @@ LINKEDIN VOICE AND SOP:
   3. Value post: teach one specific lesson with a clear stance and practical takeaway. Favor topics such as offer positioning, outreach bottlenecks, specific mistakes, or useful frameworks when supported by the source.
 - The first two lines must establish the pain, curiosity, tension, or contrarian stance. Avoid vague openings, corporate throat-clearing, and AI-sounding transitions.
 - Use short paragraphs with whitespace. Keep bullets tactical and specific. Do not use hashtags, fake vulnerability, invented dialogue, unsupported proof, or engagement bait.
-- When CONTENT CONTEXT includes a clip or relevant media URL, preserve it in mediaUrl. Media should feel real: a video, personal photo, result screenshot, or simple one-idea graphic—not a generic template.
+- When CONTENT CONTEXT includes a clip or relevant media URL, preserve it in mediaUrl. Media should feel real: a video, personal photo, result screenshot, or simple one-idea graphic, not a generic template.
 - Rough ongoing mix: about 75% of LinkedIn posts should use relevant media and 25% may be text-only. Do not invent a media URL when none is supplied.
 - Titles are internal review labels, not copy to publish. Keep them short and descriptive.
 
@@ -123,8 +124,9 @@ ${JSON.stringify(context)}`;
 }
 /** The model's text answer (Responses API). Pure. */
 export function answerText(answer: any): string {
-  if (typeof answer?.output_text === 'string' && answer.output_text) return answer.output_text;
-  for (const o of Array.isArray(answer?.output) ? answer.output : []) for (const c of Array.isArray(o?.content) ? o.content : []) if (c?.type === 'output_text' && c.text) return String(c.text);
+  // No dashes in any post (Alex 2026-12-11).
+  if (typeof answer?.output_text === 'string' && answer.output_text) return noDashes(answer.output_text);
+  for (const o of Array.isArray(answer?.output) ? answer.output : []) for (const c of Array.isArray(o?.content) ? o.content : []) if (c?.type === 'output_text' && c.text) return noDashes(String(c.text));
   return '';
 }
 export interface DraftOut { clipRecordId: string; platform: string; outputType: string; title: string; body: string; mediaUrl: string }

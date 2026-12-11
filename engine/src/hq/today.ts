@@ -111,7 +111,7 @@ export function weekSpans(now: number): { thisWeek: WeekSpan; lastWeek: WeekSpan
   const today = nyDay(now);
   const dow = new Date(`${today}T12:00:00Z`).getUTCDay(); // 0 = Sunday
   const from = addDays(today, -((dow + 6) % 7));
-  const span = (f: string, t: string): WeekSpan => ({ from: f, to: t, label: f === t ? slashDay(f) : `${slashDay(f)}–${slashDay(t)}` });
+  const span = (f: string, t: string): WeekSpan => ({ from: f, to: t, label: f === t ? slashDay(f) : `${slashDay(f)} to ${slashDay(t)}` });
   return { thisWeek: span(from, today), lastWeek: span(addDays(from, -7), addDays(today, -7)) };
 }
 export interface ReplyFact { status: string; repliedAt: string; bookedAt: string }

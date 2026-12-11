@@ -131,9 +131,9 @@ function Results({ d }: { d: HomeT }) {
           <>
             <Window label={r.email.label} before={!!r.email.before} />
             <Numbers now={r.email.now} before={r.email.before} rows={[['sent', 'Emails sent'], ['replies', 'Replies'], ['interested', 'Interested'], ['booked', 'Meetings booked']]} />
-            {/* 2026-11-30: emails sent ÷ meetings booked, as HQ shows it; "—" with no meeting. */}
+            {/* 2026-11-30: emails sent ÷ meetings booked, as HQ shows it; "n/a" with no meeting. */}
             <div className="mt-2.5 flex min-w-0 items-baseline gap-2 rounded-xl border border-line bg-surface/80 px-3 py-3 sm:px-4">
-              <span className="tabular text-[22px] font-bold leading-none tracking-tight text-fg">{r.email.perMeeting ? `1 meeting per ${num(r.email.perMeeting)} emails` : '—'}</span>
+              <span className="tabular text-[22px] font-bold leading-none tracking-tight text-fg">{r.email.perMeeting ? `1 meeting per ${num(r.email.perMeeting)} emails` : 'n/a'}</span>
               <span className="text-sm font-medium text-fg-2">Emails per meeting</span>
             </div>
             <div className="mt-4 flex items-start gap-2 text-sm text-fg-2"><StatusDot tone={r.email.health.status === 'healthy' ? 'good' : r.email.health.status === 'watching' ? 'warn' : 'bad'} className="mt-1.5 h-2 w-2" /><span>Inbox delivery: {r.email.health.text}</span></div>

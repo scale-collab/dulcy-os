@@ -31,9 +31,9 @@ export function tamNote(out: Record<string, unknown>, sizing?: TamSizing): { not
   const yieldShare = Number(sizing?.countYield) > 0 ? Number(sizing!.countYield) : 0.6;
   const real = Math.round(count * yieldShare);
   const goal = `Goal ~${fmt(need)} companies${Number(sizing?.leadGoal) > 0 ? ` (${fmt(Number(sizing!.leadGoal))} leads)` : ''}.`;
-  if (real >= need) return { note: `TAM ${fmt(count)} companies (~${fmt(real)} real) — big enough. ${goal}`, small: false };
+  if (real >= need) return { note: `TAM ${fmt(count)} companies (~${fmt(real)} real), big enough. ${goal}`, small: false };
   const widened = (sizing?.widened?.length ?? 0) > 0 || sizing?.enough === false;
-  return { note: `TAM ${fmt(count)} companies (~${fmt(real)} real) — small; ${widened ? 'filters were widened as far as allowed' : 'below the size goal'}. ${goal}`, small: true };
+  return { note: `TAM ${fmt(count)} companies (~${fmt(real)} real), small; ${widened ? 'filters were widened as far as allowed' : 'below the size goal'}. ${goal}`, small: true };
 }
 
 export const tamCheckStage: Stage = async (ctx) => {

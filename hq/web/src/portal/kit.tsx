@@ -22,7 +22,7 @@ export function niceDateTime(iso: string): string {
 export const num = (x: number) => (Number.isFinite(x) ? x : 0).toLocaleString('en-US');
 export const money = (x: number, currency = 'USD') => { try { return x.toLocaleString('en-US', { style: 'currency', currency, maximumFractionDigits: 0 }); } catch { return `$${num(Math.round(x))}`; } };
 /** A rate in plain words, or "–" when there is nothing to divide by. */
-export const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toFixed(a / b < 0.1 ? 1 : 0)}%` : '–');
+export const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toFixed(a / b < 0.1 ? 1 : 0)}%` : 'n/a');
 
 export function useLoad<T>(path: string) {
   const [d, setD] = useState<T | null>(null);

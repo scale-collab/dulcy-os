@@ -191,12 +191,12 @@ export function conciseVideoSummary(title: string, source: string): string {
 }
 export function buildYouTubeDescription(channel: string, title: string, source: string, chapters: string): string {
   const summary = conciseVideoSummary(title, source);
-  const chapterBlock = chapters.trim() ? `\n\n———\n\nChapters:\n${chapters.trim()}` : '';
+  const chapterBlock = chapters.trim() ? `\n\n•••\n\nChapters:\n${chapters.trim()}` : '';
   if (channel === 'Alex Woung Raw') {
-    return `${summary}${chapterBlock}\n\n———\n\nConnect with me:\n\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/\nYoutube Main: https://www.youtube.com/@alexwoung`;
+    return `${summary}${chapterBlock}\n\n•••\n\nConnect with me:\n\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/\nYoutube Main: https://www.youtube.com/@alexwoung`;
   }
   const bridge = `This is one part of building a predictable growth system. See how it fits into the best way to grow an online business as a beginner: https://www.youtube.com/watch?v=PhPoRP3eyMc`;
-  return `${bridge}\n\n———\n\nDo you want done-for-you cold email:\nhttps://dulcy.io\n\nJoin Agency Ignition:\nhttps://agencyignition.io/ (7-day free trial)\n\nWant help to hit a $100k/mo (1:1):\nhttps://dealflux.io/\n\n———\n\n${summary}${chapterBlock}\n\n———\n\nConnect with me:\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/`;
+  return `${bridge}\n\n•••\n\nDo you want done-for-you cold email:\nhttps://dulcy.io\n\nJoin Agency Ignition:\nhttps://agencyignition.io/ (7-day free trial)\n\nWant help to hit a $100k/mo (1:1):\nhttps://dealflux.io/\n\n•••\n\n${summary}${chapterBlock}\n\n•••\n\nConnect with me:\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/`;
 }
 
 /** The channel's Minimum Clip Score in Content Automation Settings (the Content Center's settings load; no channel = Alex Woung). */
@@ -546,7 +546,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (/generating/i.test(r.thumbStatus) && await stillWorking(['run_thumbnail', 'run_thumbnailRevise'])) return refuse('A thumbnail is already being made.');
       if (!r.thumbUrl) return refuse('Generate a thumbnail before requesting changes.');
       const changes = String(body.changes ?? '').trim();
-      if (!changes || changes.length > 2000) return { status: 400, error: 'Describe the thumbnail changes (1–2,000 characters).' };
+      if (!changes || changes.length > 2000) return { status: 400, error: 'Describe the thumbnail changes (1 to 2,000 characters).' };
       const requestId = randomUUID();
       if (d.engine) {
         // Engine path (step 2): the claim is written now, the job checks it is still current before it saves.

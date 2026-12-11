@@ -149,8 +149,8 @@ test('period pairs: every preset, labels and edges', () => {
   assert.deepEqual(pp({ p: 'quarter', y: '2026', q: '1' }).prev.label, 'Q4 2025', 'default: the quarter before');
   assert.ok('error' in pp({ p: 'quarter', y: '2027', q: '1' }));
   assert.ok('error' in pp({ p: 'quarter', y: '2026', q: '5' }));
-  assert.deepEqual(pp({ p: 'half', y: '2026' }), { cur: { from: '2026-07-01', to: '2026-12-01', label: 'Jul–Dec 2026 so far' }, prev: { from: '2026-01-01', to: '2026-07-01', label: 'Jan–Jun 2026' } });
-  assert.deepEqual(pp({ p: 'half', y: '2025' }).cur, { from: '2025-07-01', to: '2026-01-01', label: 'Jul–Dec 2025' });
+  assert.deepEqual(pp({ p: 'half', y: '2026' }), { cur: { from: '2026-07-01', to: '2026-12-01', label: 'Jul to Dec 2026 so far' }, prev: { from: '2026-01-01', to: '2026-07-01', label: 'Jan to Jun 2026' } });
+  assert.deepEqual(pp({ p: 'half', y: '2025' }).cur, { from: '2025-07-01', to: '2026-01-01', label: 'Jul to Dec 2025' });
   assert.deepEqual(pp({ p: 'this-year' }), { cur: { from: '2026-01-01', to: '2026-12-01', label: '2026 so far' }, prev: { from: '2025-01-01', to: '2025-12-01', label: '2025, same days' } });
   assert.deepEqual(pp({ p: 'custom', from: '2026-11-01', to: '2026-11-10' }), { cur: { from: '2026-11-01', to: '2026-11-11', label: '11/1 to 11/10' }, prev: { from: '2026-10-22', to: '2026-11-01', label: 'The 10 days before' } });
   assert.deepEqual(pp({ p: 'custom', from: '2026-11-01', to: '2026-11-10', from2: '2025-11-01', to2: '2025-11-10' }).prev, { from: '2025-11-01', to: '2025-11-11', label: '11/1/2025 to 11/10/2025' });

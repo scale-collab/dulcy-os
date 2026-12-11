@@ -418,7 +418,7 @@ function FridayCard({ it, n, of, raw, onNextIdea }: { it: FridayIdea; n: number;
 function Teleprompter({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(3); // 1–10
+  const [speed, setSpeed] = useState(3); // 1 to 10
   const [size, setSize] = useState(40);
   useEffect(() => {
     if (!playing) return;

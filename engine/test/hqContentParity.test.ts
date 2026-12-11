@@ -68,7 +68,12 @@ test('parity: the Content Center helpers, ported unchanged', () => {
   assert.deepEqual([done.complete, done.scheduled, done.published], [true, 1, 1]);
   assert.equal(completionDetail(done), '1 scheduled, 1 published. Individual publication statuses remain unchanged.');
   assert.equal(distributionCompletion({ ...input, publishingStatus: '' }).reason, 'Verify the long-form publication or schedule.');
-  assert.equal(distributionCompletion({ ...input, rows: [input.rows[0], row(drec('2'), 'Reddit', 'Draft')] }).reason, 'Reddit queue verification is missing, expired or changed.');
+  // Alex 2026-12-11: a Reddit draft waiting for his ChatGPT (approved the day after the video goes live) does not keep the video open.
+  const gpt = distributionCompletion({ ...input, publishingStatus: 'Scheduled', publishDate: '2026-12-16', rows: [input.rows[0], row(drec('2'), 'Reddit', 'Draft', { approval: 'Needs Review' })] });
+  assert.deepEqual([gpt.complete, gpt.redditByGpt], [true, 1]);
+  assert.match(completionDetail(gpt), /1 Reddit posted by your ChatGPT/);
+  assert.equal(distributionCompletion({ ...input, rows: [input.rows[0], row(drec('2'), 'Reddit', 'Failed')] }).reason, 'A required output is blocked or failed.');
+  assert.equal(distributionCompletion({ ...input, rows: [row(drec('1'), 'Instagram', 'Draft', { approval: 'Needs Review' }), input.rows[1]] }).reason, 'A required output still needs a verified schedule or published URL.');
   assert.equal(distributionCompletion({ ...input, channels: ['Instagram', 'Newsletter'] }).reason, 'A selected distribution channel has no output.');
 });
 

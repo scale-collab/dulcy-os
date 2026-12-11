@@ -98,7 +98,7 @@ export function recommendMove(client: CampaignStat[], all: CampaignStat[], locke
   const numbers = perfLines(pool(client, 500), agencyPerf(all));
   const vs = `client: ${numbers.join('; ')}`;
   if (clientRate >= 0.7 * agencyRate) return { move: 'top_off', clientRate, agencyRate, numbers, why: `At or near the agency average (${vs}): top off with lookalikes of the companies that replied.` };
-  if (clientRate >= 0.6 * agencyRate) return { move: 'top_off', clientRate, agencyRate, numbers, why: `30–40% below the agency average (${vs}): FLAGGED. Still a top-off, but watch it; at 40%+ below it becomes a new vertical.` };
+  if (clientRate >= 0.6 * agencyRate) return { move: 'top_off', clientRate, agencyRate, numbers, why: `30 to 40% below the agency average (${vs}): FLAGGED. Still a top-off, but watch it; at 40%+ below it becomes a new vertical.` };
   if (!lockedIn) return { move: 'new_vertical', clientRate, agencyRate, numbers, why: `40%+ below the agency average (${vs}): same offer, new vertical, as a fresh campaign.` };
   return { move: 'new_offer_or_copy_test', clientRate, agencyRate, numbers, why: `Underperforming (${vs}) and locked into one industry: new offer if the client can create one, otherwise copy and angle tests.` };
 }

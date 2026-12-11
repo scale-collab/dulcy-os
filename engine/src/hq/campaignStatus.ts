@@ -90,7 +90,7 @@ const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
 export function daysLine(days: boolean[]): string {
   const on = DAY_NAMES.filter((_, i) => days[i]);
   if (on.length === 7) return 'every day';
-  if (on.length === 5 && days.slice(0, 5).every(Boolean)) return 'Mon–Fri';
+  if (on.length === 5 && days.slice(0, 5).every(Boolean)) return 'Mon to Fri';
   return on.join(', ');
 }
 

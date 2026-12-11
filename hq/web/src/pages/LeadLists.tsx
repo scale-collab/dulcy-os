@@ -76,12 +76,12 @@ export function LeadLists({ client, refresh }: { client: string; refresh: number
                         {r.seg && <div className="mt-1 break-words text-xs text-fg-2">{r.seg}</div>}
                       </td>
                       <td className="px-3 py-3"><StageCell r={r} /></td>
-                      <td className="tabular px-3 py-3 text-right">{r.companies ? num(r.companies) : '–'}</td>
-                      <td className="tabular px-3 py-3 text-right">{r.direct ? num(r.direct) : '–'}</td>
-                      <td className="tabular px-3 py-3 text-right">{r.generic ? num(r.generic) : '–'}</td>
-                      <td className="tabular px-3 py-3 text-right font-semibold text-fg">{r.leads ? num(r.leads) : '–'}</td>
-                      <td className="px-3 py-3 text-xs text-fg-2">{r.verifiers || '–'}</td>
-                      <td className="px-3 py-3 text-xs">{r.campaigns.length ? r.campaigns.map((x) => <button key={x.id} onClick={(e) => { e.stopPropagation(); go(`campaigns/${x.id}`); }} className="block min-h-7 max-w-full truncate text-left font-medium text-accent-ink hover:underline">{x.name || 'Campaign'}</button>) : <span className="text-muted">–</span>}</td>
+                      <td className="tabular px-3 py-3 text-right">{r.companies ? num(r.companies) : 'n/a'}</td>
+                      <td className="tabular px-3 py-3 text-right">{r.direct ? num(r.direct) : 'n/a'}</td>
+                      <td className="tabular px-3 py-3 text-right">{r.generic ? num(r.generic) : 'n/a'}</td>
+                      <td className="tabular px-3 py-3 text-right font-semibold text-fg">{r.leads ? num(r.leads) : 'n/a'}</td>
+                      <td className="px-3 py-3 text-xs text-fg-2">{r.verifiers || 'n/a'}</td>
+                      <td className="px-3 py-3 text-xs">{r.campaigns.length ? r.campaigns.map((x) => <button key={x.id} onClick={(e) => { e.stopPropagation(); go(`campaigns/${x.id}`); }} className="block min-h-7 max-w-full truncate text-left font-medium text-accent-ink hover:underline">{x.name || 'Campaign'}</button>) : <span className="text-muted">n/a</span>}</td>
                       <td className="tabular px-5 py-3 text-right text-xs text-muted">{slash(r.added)}</td>
                     </tr>
                   ))}
@@ -122,7 +122,7 @@ function ListCard({ r, showClient }: { r: LeadListRowR2; showClient: boolean }) 
       <div className="mt-2.5"><StageCell r={r} /></div>
       <dl className="mt-2.5 grid grid-cols-4 gap-1 text-xs">
         {[['Companies', r.companies], ['Direct', r.direct], ['Generic', r.generic], ['Leads', r.leads]].map(([k, v]) => (
-          <div key={String(k)}><dt className="text-muted">{k}</dt><dd className="tabular font-semibold text-fg-2">{Number(v) ? num(Number(v)) : '–'}</dd></div>
+          <div key={String(k)}><dt className="text-muted">{k}</dt><dd className="tabular font-semibold text-fg-2">{Number(v) ? num(Number(v)) : 'n/a'}</dd></div>
         ))}
       </dl>
       {r.message && <div className={cx('mt-2 break-words text-xs', r.group === 'failed' ? 'text-bad' : 'text-fg-2')}>{r.message}</div>}

@@ -12,7 +12,7 @@ import { CF, CONTENT } from '../src/agents/sienna.js';
 import { DF, DISTRIBUTION, decideDraft } from '../src/hq/contentActions.js';
 import { CLOSE_NEWSLETTER_FIELD, framerBody, framerDraft, newsletterPreview, relayHeader, subscriberEmails } from '../src/hq/contentPublish.js';
 import sharp from 'sharp';
-import { FR_PARENT, STORY_LIBRARY, assignFrames, contentStoryStage, lookAlike, madeUpNumbers, numbersIn, nyIso, parseStoryPlan, photoKey, photoOrder, photoSig, pickPhotos, storyPhotos, parseGuide, guideHtml, assetPrompt, storyPrompt, storyWeek, type Photo, type Sig } from '../src/hq/contentStoryJob.js';
+import { FR_PARENT, dayCta, STORY_LIBRARY, assignFrames, contentStoryStage, lookAlike, madeUpNumbers, numbersIn, nyIso, parseStoryPlan, photoKey, photoOrder, photoSig, pickPhotos, storyPhotos, parseGuide, guideHtml, assetPrompt, storyPrompt, storyWeek, type Photo, type Sig } from '../src/hq/contentStoryJob.js';
 import { CF_STORIES, FR, SQ, STORY_FRAMES, STORY_SEQ, decideStory } from '../src/hq/contentStories.js';
 import { startFakeGoogle } from './fakes/google.js';
 import { handleStoryImage, storyImageSig } from '../src/hq/storyImage.js';
@@ -45,7 +45,17 @@ test('stories: the week, the New York times, the plan and the photo pick match n
   const prompt = storyPrompt({ count: 5, mode: 'Evergreen', framework: 'RAPIR', title: 'T', brief: '', source: 'x'.repeat(20000), asset: 'the full video "T" on YouTube' });
   assert.match(prompt, /Use 5 frames\. Mode: Evergreen\. Framework: RAPIR\./);
   assert.match(prompt, /TRUTH RULE: use only facts, numbers/);
-  assert.match(prompt, /the only thing you may offer is this real asset: the full video "T" on YouTube\. Never offer a checklist/);
+  // Alex 2026-12-11: a different call to action each day, simple words, no dashes.
+  assert.match(prompt, /TODAY'S CALL TO ACTION \(last frame\): Ask them to reply with their own answer or question/, 'no date given: Wednesday Dec 16, a question day');
+  assert.match(prompt, /NO DASHES, EVER/);
+  assert.equal(dayCta('2026-12-14', { title: 'T', guide: 'G' }).kind, 'dm');
+  assert.equal(dayCta('2026-12-15', { title: 'T', guide: 'G' }).kind, 'guide');
+  assert.equal(dayCta('2026-12-15', { title: 'T', guide: '' }).kind, 'question', 'no guide doc: a question instead');
+  assert.equal(dayCta('2026-12-16', { title: 'T', guide: 'G' }).kind, 'question');
+  assert.equal(dayCta('2026-12-17', { title: 'T', guide: 'G' }).kind, 'video');
+  assert.equal(dayCta('2026-12-19', { title: 'T', guide: 'G' }).kind, 'service');
+  assert.equal(dayCta('2026-12-20', { title: 'T', guide: 'G' }).kind, 'guide');
+  assert.match(dayCta('2026-12-15', { title: 'T', guide: 'G' }).text, /never GUIDE/);
   assert.doesNotMatch(prompt, /proof and specificity|Poll, Question, Quiz/);
   assert.match(storyPrompt({ count: 5, mode: 'E', framework: 'A', title: 'T', brief: '', source: 's', asset: 'a', fix: ['17', '26'] }), /numbers that are not in the source: 17, 26\./);
   assert.throws(() => parseStoryPlan({ output_text: 'nope' }, 5, 'T'), /valid story JSON/);
@@ -280,7 +290,7 @@ test('content.story: plans with OpenAI, picks photos from every page, writes 4 D
     assert.deepEqual(created[0][FR.sequence], [SEQ]);
     assert.deepEqual(created[0][FR_PARENT], [VID]);
     assert.ok(!created.some((f) => String(f[FR.photo]).endsWith('/PH4')), 'the photo used before goes last');
-    assert.match(net.ai[0].input, /the only thing you may offer is this real asset: the full video "My video" on YouTube/);
+    assert.match(net.ai[0].input, /what today's call to action says \(the video: the full video "My video" on YouTube\)/);
     assert.equal(new Set(created.map((f) => f[FR.photo])).size, 4);
     const s = tables[STORY_SEQ][SEQ];
     assert.equal(s[SQ.status], 'Needs Review');
@@ -345,7 +355,7 @@ test('content.story: makes the guide doc once per video, shares it view-only, th
   try {
     await db.query(`DELETE FROM story_guides`);
     created = [];
-    tables[STORY_SEQ] = { [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true } };
+    tables[STORY_SEQ] = { [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-08', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true } };
     tables[CONTENT][VID] = { [CF.title]: 'My video', [CF.transcript]: 'the words', [CF_STORIES]: [SEQ] };
     tables[STORY_FRAMES] = {};
     let net = fakes(6, plan, undefined, guide);
@@ -359,7 +369,8 @@ test('content.story: makes the guide doc once per video, shares it view-only, th
       const s = tables[STORY_SEQ][SEQ];
       assert.equal(s[SQ.asset], 'https://docs.google.com/document/d/doc-1/view');
       assert.match(String(s[SQ.notes]), /Guide: "Cold email basics" https:\/\/docs.google.com\/document\/d\/doc-1\/view/);
-      assert.match(net.ai[0].input, /real asset: a free one-page guide "Cold email basics" with the key points from this video\. Ask viewers to reply GUIDE/);
+      assert.match(net.ai[0].input, /Offer the free guide "Cold email basics" in plain words/, 'Tuesday: the guide, with its own keyword');
+      assert.match(String(s[SQ.notes]), /\(reply the word in the last frame → send this link\)/);
     } finally { net.restore(); }
     // The video's next sequence reuses the doc: no second guide, no second doc.
     created = [];
@@ -369,7 +380,7 @@ test('content.story: makes the guide doc once per video, shares it view-only, th
       await contentStoryStage(await ctxFor(extra));
       assert.equal(net.guides.length, 0);
       assert.equal(google.docs.length, 1);
-      assert.match(net.ai[0].input, /a free one-page guide "Cold email basics"/);
+      assert.match(net.ai[0].input, /Offer the free guide "Cold email basics"/);
     } finally { net.restore(); }
   } finally { google.close(); }
 });
@@ -431,7 +442,7 @@ test('content.story_layout (Alex 2026-12-11): every frame\'s image is made again
     await contentStoryStage(await ctxFor());
     const ids = Object.keys(tables[STORY_FRAMES]);
     tables[STORY_SEQ][SEQ][SQ.frameLinks] = ids;
-    tables[STORY_SEQ][SEQ][SQ.notes] = 'Written v2 (Mix day). Topic: "x". Photos: checked. Finished images: 4 of 4.';
+    tables[STORY_SEQ][SEQ][SQ.notes] = 'Written v3 (Mix day). Topic: "x". Photos: checked. Finished images: 4 of 4.';
     // A check made before faces were looked at.
     await db.query(`UPDATE story_photo_checks SET result = result - 'faces'`);
     const before = String(tables[STORY_FRAMES][ids[0]][FR.image]);
@@ -471,7 +482,7 @@ test('content.story v2 (2026-12-11): the day type, no photo used within 4 weeks,
   tables = {
     [STORY_SEQ]: {
       [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true },
-      recSEQBEFORE00001: { [SQ.name]: 'Other · Story 1', [SQ.date]: '2026-12-08', [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v2 (Credibility day). Topic: "Why replies stall".' },
+      recSEQBEFORE00001: { [SQ.name]: 'Other · Story 1', [SQ.date]: '2026-12-08', [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v3 (Credibility day). Topic: "Why replies stall".' },
     },
     [CONTENT]: { [VID]: { [CF.title]: 'My video', [CF.transcript]: 'the words' } },
     [STORY_FRAMES]: {
@@ -493,7 +504,7 @@ test('content.story v2 (2026-12-11): the day type, no photo used within 4 weeks,
     assert.match(net.ai[0].input, /does NOT have to be about the video/);
     assert.match(net.ai[0].input, /FRAME 1 opens a conversation.*poll question.*real question.*DM questions/);
     assert.match(net.ai[0].input, /Already covered in the last 4 weeks and this week \(newest first\): Why replies stall\. Do not repeat/);
-    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /^Written v2 \(Educational day; .*Topic: "Week story"\..*none used within 28 days/);
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /^Written v3 \(Educational day; .*Topic: "Week story"\..*none used within 28 days/);
     const claims = (await db.query(`SELECT photo_id FROM story_photo_claims WHERE seq_id=$1 ORDER BY photo_id`, [SEQ])).rows.map((r) => r.photo_id);
     assert.deepEqual(claims, ['PH5', 'PH6', 'PH7', 'loose']);
   } finally { net.restore(); }

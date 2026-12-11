@@ -126,7 +126,7 @@ test('links: every link goes to the new portal review page, never a Softr path (
   assert.equal(sms, `New campaign ready for your review\n\nDental Owners Q1\n\n${link}`);
 });
 
-test('texts: the automation\'s Slack text (with @channel) and email (preview, lead list, audience, Email 1–4), 48-hour line kept', () => {
+test('texts: the automation\'s Slack text (with @channel) and email (preview, lead list, audience, Email 1 to 4), 48-hour line kept', () => {
   const link = reviewLink(PORTAL, CAMP);
   const s = slackText({ clientName: 'Bright Dental', link });
   assert.match(s, /^:rocket: New Campaign Ready for Review\n\nHi Bright Dental Team,/);
@@ -135,8 +135,8 @@ test('texts: the automation\'s Slack text (with @channel) and email (preview, le
   const aud = audienceBreakdown({ [LLF.employeeRange]: '1,50', [LLF.includedCountries]: ['US', 'CA'], [LLF.companyJson]: '{"category":["dental_practices"],"revenue_range":"1000000,5000000","tech_stack":["Dentrix"]}', [LLF.personas]: 'Owner. Prioritize owners.' });
   assert.match(aud, /Target Industries:\*\* Dental Practices/);
   assert.match(aud, /Company Geography:\*\* US, CA/);
-  assert.match(aud, /Company Size:\*\* 1–50 employees/);
-  assert.match(aud, /Revenue Range:\*\* \$1M–\$5M/);
+  assert.match(aud, /Company Size:\*\* 1 to 50 employees/);
+  assert.match(aud, /Revenue Range:\*\* \$1M to \$5M/);
   assert.match(aud, /Target Titles:\*\* Owner/);
   const e = reviewEmail({ f: campaign('2026-12-01T15:00:00.000Z'), clientName: 'Bright Dental', link, listNames: 'Dental owners US', audience: aud, portalUrl: PORTAL });
   assert.equal(e.subject, 'Dulcy - New Campaign Ready for Review');

@@ -229,7 +229,7 @@ export function settingsLines(v: ReplierValues): string[] {
     `Reply types answered: ${all(v.replyTypes)}`,
     `Out of office: ${v.oooMode === SAFE_MODE ? 'drafted for approval only' : v.oooMode}${v.replyTypes.includes('Out of Office') ? '' : ' (no reply drafted; follow-ups wait until they are back)'}`,
     `Not-interested nudge: ${v.nudge ? 'on' : 'off'}`,
-    `Office hours: ${v.officeStart}–${v.officeEnd} ${v.timezone}${v.noWeekends ? ', no weekends' : ''}${v.noHolidays ? ', no US holidays' : ''}`,
+    `Office hours: ${v.officeStart} to ${v.officeEnd} ${v.timezone}${v.noWeekends ? ', no weekends' : ''}${v.noHolidays ? ', no US holidays' : ''}`,
     `Tone: ${v.tone || 'not set'} · Length: ${v.length || 'not set'}`,
     `Signed by: ${[v.firstName, v.lastName].filter(Boolean).join(' ') || 'UNKNOWN'}${v.companyName ? `, ${v.companyName}` : ''}${v.companyUrl ? ` (${v.companyUrl})` : ''}`,
     `Booking link: ${v.calendarLink || 'none (two times from the calendar once it is connected)'}`,

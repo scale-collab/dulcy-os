@@ -588,8 +588,8 @@ test('step text: HQ\'s own numbers (11 lead list stages, 6 Campaign Center stage
   assert.deepEqual(CC_STEPS, ['Strategy draft', 'Internal review', 'Client review', 'Approved: spintax and build', 'Launch ready', 'Live']);
   const s = (kind: string, rec = LIST, extra: Record<string, unknown> = {}) => stepOf({ id: 1, kind, rec, at: 0, ...extra })!;
   assert.equal(stepBody([s('leadlist.expand')]), 'Step 5/11 done: Expand companies · next: Find contacts');
-  assert.equal(stepBody([s('leadlist.sample')]), 'Step 4/11 done: Company sample · next: Approve the company sample — ready for your approval');
-  assert.equal(stepBody([s('leadlist.contacts', LIST, { sample: true })]), 'Step 6/11 done: Find contacts · next: Approve the contact sample — ready for your approval');
+  assert.equal(stepBody([s('leadlist.sample')]), 'Step 4/11 done: Company sample · next: Approve the company sample, ready for your approval');
+  assert.equal(stepBody([s('leadlist.contacts', LIST, { sample: true })]), 'Step 6/11 done: Find contacts · next: Approve the contact sample, ready for your approval');
   assert.equal(stepBody([s('leadlist.contacts')]), 'Step 6/11 done: Find contacts · next: Verify');
   assert.equal(stepBody([s('leadlist.qa', LIST, { listStage: 'Ready', qaPassed: true })]), 'Step 10/11 done: Automated QA · next: Build campaign (Campaign Center)');
   assert.equal(stepBody([s('leadlist.qa', LIST, { listStage: 'QA', qaPassed: false })]), 'Step 9/11 done: Automated QA (failed) · next: Fix the flagged leads, then run QA again');
@@ -645,7 +645,7 @@ test('steps: a burst on one list within 60 s = one push listing them; a campaign
   assert.equal(rows.length, 2, 'one push per list or campaign, not per step');
   const list = rows.find((r) => r.url === '#/campaigns/list/recLISTSTEPSAAAAA');
   assert.equal(list.title, 'Beta Dental');
-  assert.equal(list.body, 'Steps 3–4/11 done: Generate filters, Company sample · next: Approve the company sample — ready for your approval');
+  assert.equal(list.body, 'Steps 3 to 4/11 done: Generate filters, Company sample · next: Approve the company sample, ready for your approval');
   const camp = rows.find((r) => r.url === '#/campaigns/recCAMPSTEPSAAAAA');
   assert.equal(camp.title, 'Beta Dental Q1', 'named from the build, the part suffix dropped');
   assert.equal(camp.body, 'Step 5/6 done: Build campaign · next: Launch');

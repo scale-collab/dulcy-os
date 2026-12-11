@@ -178,7 +178,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
             <Money label="LTV so far" v={usd(c.money.ltv)} sub={c.money.ltvNote} />
             <Money label={c.money.invoices.some((i) => i.late) ? 'Open invoices (some late)' : 'Coming up'} v={c.money.receivables ? usd(c.money.receivables) : '$0'} bad={c.money.invoices.some((i) => i.late)}
               sub={c.money.invoices.length ? c.money.invoices.map((i) => `${usd(i.amount)} ${i.late ? 'late' : 'due'} ${slashDate(i.due)}`).join(' · ') : c.money.invoicesSource} />
-            <Money label="Months paying" v={c.money.months === null ? '–' : String(c.money.months)} sub={d.results.deals.roi ? `client ROI ${d.results.deals.roi}x` : undefined} />
+            <Money label="Months paying" v={c.money.months === null ? 'n/a' : String(c.money.months)} sub={d.results.deals.roi ? `client ROI ${d.results.deals.roi}x` : undefined} />
             {c.money.feeNote && <div className="col-span-2 flex gap-2 text-xs text-muted sm:col-span-4"><Icon name="wrench" size={13} className="mt-0.5" />Atlas to fix: {c.money.feeNote}</div>}
           </Card>
         </section>
@@ -298,7 +298,7 @@ function ClientResults({ d, owner }: { d: Detail; owner: boolean }) {
       </Card>
       <Card className="text-sm">
         <Label>Call feedback</Label>
-        <div className="tabular mt-1 text-[22px] font-bold text-fg">{f.avgStars === null ? '–' : `${f.avgStars} ★`}<span className="ml-2 text-xs font-medium text-muted">{f.rated ? `average of ${f.rated} rated` : 'no stars yet'}</span></div>
+        <div className="tabular mt-1 text-[22px] font-bold text-fg">{f.avgStars === null ? 'n/a' : `${f.avgStars} ★`}<span className="ml-2 text-xs font-medium text-muted">{f.rated ? `average of ${f.rated} rated` : 'no stars yet'}</span></div>
         <div className="text-xs text-muted">{f.calls} calls: {f.qualified} qualified · {f.unqualified} unqualified · {f.noShow} no-show</div>
         {f.recent.length > 0 && <ul className="mt-2 space-y-1.5">{f.recent.slice(0, 3).map((x, i) => <li key={i} className="text-fg-2"><span className="font-medium">{x.status}</span>{x.stars ? ` · ${x.stars}★` : ''}{x.notes ? `: ${x.notes}` : ''} <span className="text-xs text-muted">{timeAgo(x.when)}</span></li>)}</ul>}
       </Card>
@@ -324,7 +324,7 @@ function Bar({ v }: { v: number }) {
 }
 
 /** Alex 2026-12-02: results are two numbers only, emails per interested reply and emails per meeting (no % of replies). */
-const perOne = (n: number | null) => (n ? `1 / ${n.toLocaleString('en-US')}` : '–');
+const perOne = (n: number | null) => (n ? `1 / ${n.toLocaleString('en-US')}` : 'n/a');
 const perMeetingOf = (c: ClientCampaign) => (c.meetingsKnown === false ? 'UNKNOWN' : perOne(c.perMeeting));
 
 function Campaigns({ list }: { list: ClientCampaign[] }) {

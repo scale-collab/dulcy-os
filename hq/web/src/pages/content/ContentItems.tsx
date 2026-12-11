@@ -254,7 +254,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
       {/* 4a. Parity: the short-clips project in OpusClip (the clips themselves are in Final review above) */}
       {detail?.opusUrl && <p><ExtLink href={detail.opusUrl}>All clip candidates in OpusClip</ExtLink></p>}
 
-      {/* 4b. Round 5: Distribution — each platform's post, approve, post, record where / when / stats */}
+      {/* 4b. Round 5: Distribution, each platform's post, approve, post, record where / when / stats */}
       <div ref={distRef} className="scroll-mt-4">
         {detailError && <ErrorBox error={detailError} retry={loadDetail} />}
         {showDistribution && <Distribution id={r.id} d={detail} reload={loadDetail} />}

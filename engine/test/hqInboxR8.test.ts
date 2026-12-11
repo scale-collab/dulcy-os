@@ -221,7 +221,7 @@ test('rewrite asks: one line, bounded, an instruction that keeps the rules; appl
   const rep: any = { client: { id: 'recWSACME00000001', name: 'Acme Roofing' }, found: true, values: { tone: 'Warm', length: 'Brief', alwaysReview: ['Cost Objection'], defaultMode: 'Approval Required', minConfidence: 90, maxAuto: 3, replyTypes: [], handoff: 'Disabled', enabled: true, officeStart: '09:00', officeEnd: '17:00', timezone: 'America/New_York', noWeekends: true }, summaries: { calendar: { status: 'Connected', jsonStatus: 'connected', timesOff: false } } };
   const s = appliedSettings(rep, { mode: 'approval', label: 'Approval', why: '', lines: [], clientId: 'recWSACME00000001', clientName: 'Acme Roofing', found: true }, 'Cost Objection', { confidence: 72, auto: false, why: 'Approval Required for this client', action: 'reply' });
   assert.equal(s.rulesLine, 'Warm · Brief · Every draft waits for a person · Always a person: Cost Objection · Calendar connected (two real times)');
-  assert.deepEqual([s.thisTypeAlwaysReview, s.echoConfidence, s.officeHours], [true, 72, '09:00–17:00 America/New_York, no weekends']);
+  assert.deepEqual([s.thisTypeAlwaysReview, s.echoConfidence, s.officeHours], [true, 72, '09:00 to 17:00 America/New_York, no weekends']);
   assert.match(appliedSettings(null, null, '', { confidence: null, auto: false, why: '', action: '' }).rulesLine, /^No AI replier settings/);
 });
 

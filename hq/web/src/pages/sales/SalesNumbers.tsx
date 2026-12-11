@@ -53,13 +53,13 @@ export default function SalesNumbers({ ins, onSaved }: { ins: SalesInsights | nu
 }
 
 function CapacityBlock({ c, settings, onSaved }: { c: SalesCapacityR3; settings: SalesCapacitySettings; onSaved: () => void }) {
-  const r = (x: SalesRate) => (x.of ? `${Math.round((x.n / x.of) * 100)}%` : '–');
+  const r = (x: SalesRate) => (x.of ? `${Math.round((x.n / x.of) * 100)}%` : 'n/a');
   const slot = (c as SalesCapacityR3 & { slot?: SlotLength }).slot;
   const dtcSource = (c.daysToClose as { source?: string }).source;
   const tiles: { label: string; v: string; sub: string }[] = [
     { label: 'Open slots, 30 days', v: c.open.n === null ? 'UNKNOWN' : String(c.open.n), sub: c.open.source === 'calendar' ? `free ${c.slotMinutes}-min calls` : c.open.source === 'setting' ? 'from the setting' : 'calendar not read' },
     { label: 'Call length', v: `${c.slotMinutes} min`, sub: `${slot ? (slot.source === 'calendar' ? 'from the calendar' : slot.source === 'setting' ? 'your setting' : 'default (calendar UNKNOWN)') : ''} · ${c.calendars} calendar${c.calendars === 1 ? '' : 's'}` },
-    { label: 'Booked', v: c.bookedPct === null ? '–' : `${c.bookedPct}%`, sub: c.booked ? `${c.bookedNext30} calls booked` : `${c.bookedNext30} calls booked` },
+    { label: 'Booked', v: c.bookedPct === null ? 'n/a' : `${c.bookedPct}%`, sub: c.booked ? `${c.bookedNext30} calls booked` : `${c.bookedNext30} calls booked` },
     { label: 'Show rate', v: r(c.showRate), sub: 'past calls, 90 days' },
     { label: 'Qualified', v: r(c.qualifiedRate), sub: 'of shows' },
     { label: 'Close rate', v: r(c.closeRate), sub: 'of shows' },

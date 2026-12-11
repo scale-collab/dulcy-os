@@ -316,7 +316,7 @@ export function campaignAlerts(c: CampaignStatsRow, clientName = '', agencyPerIn
   if (c.bounced !== null && c.contacted >= L.bounceMinContacted && !c.skipBounce) {
     const rate = pct1(c.bounced, c.contacted);
     if (rate > L.bounceWatch && rate <= L.bounceSick) out.push({
-      code: 'bounce', key: `alert:bounce:${c.id}`, title: `Bounce 2.5–4%: ${who}${c.name}`,
+      code: 'bounce', key: `alert:bounce:${c.id}`, title: `Bounce 2.5 to 4%: ${who}${c.name}`,
       note: `Bounce ${rate}% (${n0(c.bounced)} of ${n0(c.contacted)} contacted): keeping an eye on it.`,
       details: [
         `Problem: bounce ${rate}% is over the 2.5% watch line (RULES non-negotiable 4).`, `Data: ${n0(c.bounced)} bounced of ${n0(c.contacted)} contacted. ${sentLine}`,

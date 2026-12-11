@@ -32,8 +32,8 @@ export function audienceRows(ll: Record<string, unknown>): AudienceRow[] {
     const parts = Array.isArray(raw) ? raw.map(Number) : String(raw || '').split(',').map((v) => Number(v.trim()));
     if (parts.length !== 2 || parts.some((v) => !Number.isFinite(v))) return '';
     const [min, max] = parts;
-    if (type === 'employees') return min.toLocaleString('en-US') + '–' + (max >= 10001 ? '10,000+' : max.toLocaleString('en-US')) + ' employees';
-    return money(min) + '–' + money(max);
+    if (type === 'employees') return min.toLocaleString('en-US') + ' to ' + (max >= 10001 ? '10,000+' : max.toLocaleString('en-US')) + ' employees';
+    return money(min) + ' to ' + money(max);
   };
   const fieldText = (id: string) => all(ll[id]);
   const company = parseJson(fieldText(LLF.companyJson)) as Record<string, any>;
@@ -41,7 +41,7 @@ export function audienceRows(ll: Record<string, unknown>): AudienceRow[] {
   const industries = arrayText(Array.isArray(company.category) ? company.category.map(labelize) : undefined) || fieldText(LLF.industryFilters) || fieldText(LLF.includedIndustries);
   const states = arrayText(company.state);
   const companyGeo = [arrayText(company.country) || fieldText(LLF.countryFilters) || fieldText(LLF.includedCountries), states ? `(${states} only)` : ''].filter(Boolean).join(' ');
-  const contactGeo = [arrayText(contact.person_country), arrayText(contact.person_state)].filter(Boolean).join(' — ');
+  const contactGeo = [arrayText(contact.person_country), arrayText(contact.person_state)].filter(Boolean).join(', ');
   const size = formatRange(fieldText(LLF.employeeRange), 'employees') || formatRange(company.employee_range, 'employees') || formatRange(company.employees, 'employees');
   const revenue = formatRange(company.revenue_range, 'revenue');
   const technology = arrayText(company.tech_stack);
