@@ -241,7 +241,7 @@ test('check: a formula Airtable does not answer is retried, then shown as ERROR;
 
 test('a cleared rich-text cell ("\\n") is empty, as Airtable counts it (seen 2026-12-11: 11 Latest Reply rows)', () => {
   const t = AREA_BY_KEY.get('emails')!;
-  const row = (v: string): Row => ({ id: 'rec1', createdTime: new Date().toISOString(), modifiedAt: new Date(), fields: { fldjG76LvUTv60Pzj: v } });
+  const row = (v: string): Row => ({ id: 'rec1', createdTime: new Date(), modifiedAt: new Date(), fields: { fldjG76LvUTv60Pzj: v } });
   const notEmpty = parse(`{Latest Reply}!=''`), empty = parse(`{Latest Reply}=''`);
   const ctx = { table: t, now: new Date() };
   assert.equal(matches(notEmpty, row('\n'), ctx), false);
