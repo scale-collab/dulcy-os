@@ -11,7 +11,7 @@ export const URGENT_TYPES = ['ready_to_sign', 'meeting_today', 'campaign_alert',
 export type UrgentType = (typeof URGENT_TYPES)[number];
 export const isUrgentType = (x: unknown): x is UrgentType => (URGENT_TYPES as readonly unknown[]).includes(x);
 export const URGENT_INFO: Record<UrgentType, { label: string; sub: string; agent: string }> = {
-  ready_to_sign: { label: 'Ready to sign', sub: 'A prospect or client replies that they are ready to sign, start or be onboarded, or asks for the contract.', agent: 'Echo' },
+  ready_to_sign: { label: 'Ready to sign', sub: 'A prospect or client replies that they are ready to sign, start or be onboarded, or asks for the contract.', agent: 'Cole' },
   meeting_today: { label: 'Meeting booked for today', sub: 'A meeting is booked for later today.', agent: 'Echo' },
   campaign_alert: { label: 'Campaign paused or launch refused', sub: 'A campaign was auto-paused for bounces over 4%, or a launch was refused by the launch checks.', agent: 'Atlas' },
   system_down: { label: 'System down (Riley)', sub: 'The engine is stuck or a core job keeps failing. Calls even in quiet hours.', agent: 'Riley' },

@@ -438,7 +438,7 @@ test('content.story_layout (Alex 2026-12-11): every frame\'s image is made again
     await contentStoryStage(await ctxFor());
     const ids = Object.keys(tables[STORY_FRAMES]);
     tables[STORY_SEQ][SEQ][SQ.frameLinks] = ids;
-    tables[STORY_SEQ][SEQ][SQ.notes] = 'Written v8 (Mix day). Topic: "x". Photos: checked. Finished images: 4 of 4.';
+    tables[STORY_SEQ][SEQ][SQ.notes] = 'Written v9 (Mix day). Topic: "x". Photos: checked. Finished images: 4 of 4.';
     // A check made before faces were looked at.
     await db.query(`UPDATE story_photo_checks SET result = result - 'faces'`);
     const before = String(tables[STORY_FRAMES][ids[0]][FR.image]);
@@ -478,7 +478,7 @@ test('content.story v2 (2026-12-11): the day type, no photo used within 4 weeks,
   tables = {
     [STORY_SEQ]: {
       [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true },
-      recSEQBEFORE00001: { [SQ.name]: 'Other · Story 1', [SQ.date]: '2026-12-08', [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v8 (Credibility day). Topic: "Why replies stall".' },
+      recSEQBEFORE00001: { [SQ.name]: 'Other · Story 1', [SQ.date]: '2026-12-08', [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v9 (Credibility day). Topic: "Why replies stall".' },
     },
     [CONTENT]: { [VID]: { [CF.title]: 'My video', [CF.transcript]: 'the words' } },
     [STORY_FRAMES]: {
@@ -500,8 +500,23 @@ test('content.story v2 (2026-12-11): the day type, no photo used within 4 weeks,
     assert.match(net.ai[0].input, /does NOT have to be about the video/);
     assert.match(net.ai[0].input, /FRAME 1 opens a conversation.*poll question.*real question.*DM questions/);
     assert.match(net.ai[0].input, /Already covered in the last 4 weeks and this week \(newest first\): Why replies stall\. Do not repeat/);
-    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /^Written v8 \(Educational day; .*Topic: "Week story"\..*none used within 28 days/);
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /^Written v9 \(Educational day; .*Topic: "Week story"\..*none used within 28 days/);
     const claims = (await db.query(`SELECT photo_id FROM story_photo_claims WHERE seq_id=$1 ORDER BY photo_id`, [SEQ])).rows.map((r) => r.photo_id);
     assert.deepEqual(claims, ['PH5', 'PH6', 'PH7', 'loose']);
   } finally { net.restore(); }
+});
+
+test('stories (Alex 2026-12-11): no writer labels, no "Quick question." opener, the ask shown once, one part of the video per story', async () => {
+  const { cleanFrame, storyPart, storyPrompt } = await import('../src/hq/contentStoryJob.js');
+  assert.equal(cleanFrame({ copy: 'Talking head: I was rewriting a cold email.\n\nOne thing stopped me.' }, false).copy, 'I was rewriting a cold email.\n\nOne thing stopped me.');
+  const f1 = cleanFrame({ copy: 'Quick question.\n\nDo you work out inbox count first?\n\nReply YES or NO.', cta: 'Reply YES or NO.' }, true);
+  assert.equal(f1.copy, 'Do you work out inbox count first?\n\nReply YES or NO.');
+  assert.equal(f1.cta, '', 'the ask is in the words already, so no second small line');
+  assert.equal(cleanFrame({ copy: 'Quick poll: do you write your own emails?', cta: 'Reply YES or NO.' }, true).copy, 'Do you write your own emails?');
+  assert.equal(cleanFrame({ copy: 'Would you say it out loud?', cta: 'Reply YES or NO.' }, true).cta, 'Reply YES or NO.');
+  assert.deepEqual(storyPart('I Rewrote Bad Cold Emails Live · Story 3', 3), { n: 3, of: 3 });
+  assert.equal(storyPart('One story', 1), undefined);
+  const p = storyPrompt({ count: 5, mode: 'Evergreen', framework: 'Auto', title: 'T', brief: '', source: 'S', asset: 'A', date: '2026-12-20', part: { n: 2, of: 3 } });
+  assert.match(p, /story 2 of 3/);
+  assert.doesNotMatch(p, /Quick poll:|starts with "Talking head:"/);
 });

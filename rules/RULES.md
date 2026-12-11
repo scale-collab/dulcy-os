@@ -1207,3 +1207,17 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-11: Sienna's weekly ideas: 2 spares per channel (Alex)
 - **Rule:** each channel gets the videos it needs plus 2 spare ideas: Main 4 (2 videos), Raw 6 (4 videos).
 - **Why:** Alex 2026-12-11: Raw had 5 ideas, he rejected 2 and was 1 video short. "give like 4 ideas for the main channel and maybe like 6 ideas for the raw channel at least."
+
+### 2026-12-11: Story frames: no writer notes, no "Quick question", ask once, never the same story twice, never words over faces (Alex)
+- **Rule:** Only the words people see go in a frame: no labels or notes like "Talking head:". Frame 1 starts straight with the question, never "Quick question" or "Quick poll", and is worded unlike the other days. The ask ("Reply YES or NO") shows once. Each of a video's stories uses a different part of the video, so no story or example is told on two days. Words never cover a face: if every spot on the photo touches one, the photo is made smaller and the words go in the blurred space beside it, then the words get smaller.
+- **Why:** Alex on the Dec 14 to 23 drafts: "obvious", "I don't need writer notes nor do they go in", "I told you this before shouldn't ever be over faces", "terrible fix it" (same opener on all 9 days; the same "four emails" story on Dec 17 and 22).
+
+### 2026-12-11: Urgent calls: Cole calls for "ready to sign"; "client wants to leave" is urgent too (Atlas) (Alex)
+- A prospect or client saying they're ready to sign, start or get the contract is a Cole call (sales and closing), not Echo. Echo still spots it in the reply; Cole is who calls Alex.
+- A client saying they want to leave, cancel or not renew is an urgent item owned by Atlas (client success). Not built yet: on NEXT.md.
+- Why: Alex: "If a client's about to sign, that's not Echo, that's Cole ... if a client says they're going to leave, should also be added to that list. That's like an Atlas thing."
+
+### 2026-12-11: Old n8n workflows the engine already does get switched off, not patched (Alex)
+- When an n8n workflow breaks (e.g. a retired model) and the engine already does its job, switch the n8n one off (never delete) instead of fixing it in n8n. Everything moves to the engine, so a change is made once there.
+- Done today: the 9 n8n workflows still on retired gpt-5 (5 Reddit intakes, Generate/Revise Thumbnail, Instagram Story Sequence, Teleprompter Script) were switched off; none had run since early December.
+- Why: Alex: "If you're talking about n8n, that should be out of n8n ... those could be turned off, because everything should be started to be moved to the engine ... then you could just make an easy update to all of them in there."
