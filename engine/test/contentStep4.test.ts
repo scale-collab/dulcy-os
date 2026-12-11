@@ -451,7 +451,7 @@ test('content.story_layout (Alex 2026-12-11): every frame\'s image is made again
     assert.ok(net.ai.length > aiBefore, 'the old checks were looked at again');
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM story_photo_checks WHERE result ? 'faces'`)).rows[0].n >= 4, true);
     assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), LAYOUT_DONE);
-    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /layout v3\)\. Finished images: 4 of 4/);
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /layout v4\)\. Finished images: 4 of 4/);
   } finally { net.restore(); }
 });
 
