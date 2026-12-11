@@ -725,3 +725,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: Stories written in Alex's coaches' style mixed with his own (one story across frames, a line per sentence); drafts rewritten as v5. Why: Alex sent 16 screenshots of how his coaches run stories.
 - 2026-12-11: Weekly ideas: videos needed plus 2 spares (Main 4, Raw 6). Why: Alex rejected 2 of 5 Raw ideas and was 1 short.
 - 2026-12-11: Story style batch 2 (16 more screenshots): mixed frame lengths (one liners), client wins in 3 lines, ✅/❌ lists; drafts rewritten as v6. Why: Alex sent the second batch of his coaches' stories.
+- 2026-12-11: Story style batch 3: funnel in numbers and building update frames (real facts only); drafts rewritten as v7. Why: Alex sent the third batch of his coaches' stories.
