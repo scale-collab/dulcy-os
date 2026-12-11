@@ -59,6 +59,12 @@ export interface AgentMessageOpts {
   /** The same key is posted once, ever (a second call with it does nothing). */
   dedupeKey?: string;
   /**
+   * Post into this exact chat instead of the agent's main chat (deep work, Alex 2026-12-11: the answer lands in the chat
+   * where Alex asked). It must be this agent's own chat with a person (not an agent-to-agent chat); otherwise nothing is
+   * posted. `to` is ignored: the chat's person gets it.
+   */
+  threadId?: number;
+  /**
    * A draft shown under the message as a Send card (owners only; agents watch everything, 2026-11-30): an email (Gmail /
    * Close) or a Slack reply. Saved as a DRAFT in hq_chat_sends; only the owner's tap on Send sends it (chatSend.ts).
    */
@@ -98,12 +104,18 @@ export async function agentMessage(db: Db, agentName: string, text: string, opts
   const pushKind: AgentPushKind = opts.push === 'client' || opts.push === 'error' ? opts.push : 'agent';
   const title = `Messages from ${agent}`;
   const out: PostedMessage[] = [];
-  for (const u of await recipients(db, agent, opts.to ?? 'owner')) {
+  let people: { id: number; role: string; threadId?: number }[];
+  if (opts.threadId !== undefined) {
+    const th = (await db.query(`SELECT t.id, t.user_id, t.agent, t.asked_by, u.role, u.disabled, u.pending FROM hq_chat_threads t JOIN hq_users u ON u.id=t.user_id WHERE t.id=$1`, [opts.threadId])).rows[0];
+    if (!th || th.agent !== agent || th.asked_by !== 'user' || th.disabled || th.pending || !['owner', 'member'].includes(th.role) || (AGENTS[agent].ownerOnly && th.role !== 'owner')) return [];
+    people = [{ id: Number(th.user_id), role: String(th.role), threadId: Number(th.id) }];
+  } else people = await recipients(db, agent, opts.to ?? 'owner');
+  for (const u of people) {
     // One dedupe key per person (a key posted to the owner is not posted to them again).
     const key = opts.dedupeKey ? `${String(opts.dedupeKey).slice(0, 180)}:u${u.id}` : null;
     if (key && (await db.query(`SELECT 1 FROM hq_chat_messages WHERE dedupe_key=$1`, [key])).rowCount) continue;
     // One ongoing conversation per agent and person (2026-12-01): never a new chat per item.
-    const threadId = await inboxThread(db, u.id, agent, title);
+    const threadId = u.threadId ?? await inboxThread(db, u.id, agent, title);
     const tools: { name: string; input: unknown; note: string; card: string }[] = card && u.role === 'owner' ? [{ name: 'show_card', input: {}, note: 'card shown', card }] : [];
     let draftId = 0;
     if (opts.send && u.role === 'owner' && ['gmail', 'close', 'slack', 'wise'].includes(opts.send.channel)) {

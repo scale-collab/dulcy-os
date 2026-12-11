@@ -11,11 +11,14 @@
 //   {"op":"update","table":"issues","id":"rec…","fields":{"Status":"Applied","Result":"…"}}
 //   {"op":"create","table":"memory","fields":{"kind":"did","title":"Fixed the Reply Agent 500","detail":"…"}}
 //   {"op":"report","summary":"line 1\nline 2\nline 3"}
+//   {"op":"report","thread":123,"task":45,"summary":"the answer, result first"}   (deep work: into that exact chat)
 //
 // Shared memory (Alex 2026-12-11: "If I ask Riley 'what did you fix the other day?' it should know"): "memory" is
 // create-only, always as the link's agent (source routine); "report" posts the run's summary into that agent's HQ chat
 // with Alex (agentMessage, an unread update) and saves it as a memory line. A System Issue set to Fixed / Applied through
-// the link also leaves a `did` line for the agent.
+// the link also leaves a `did` line for the agent. Deep work (Alex 2026-12-11): "thread" puts the report into that exact HQ
+// chat (the one Alex asked in, named in the start); it must be the link agent's own chat with a person (403 otherwise),
+// and a chat that no longer exists falls back to the agent's main chat. A thread report may be longer (DEEP_REPORT_MAX).
 //
 // Rules (the approval rules do not change):
 //   • tables: decisions, issues (System Issues), activity (Activity Log). Not Reply Agent Events.
@@ -38,6 +41,8 @@ export const AREA_LINK = { ttlMs: 72 * 3_600_000, perHour: 200, bodyMax: 200_000
 const TABLES = new Set(['decisions', 'issues', 'activity']);
 /** A run report: at most this many characters (about 3 short lines are asked for). */
 export const REPORT_MAX = 2000;
+/** A deep-work answer into the chat Alex asked in (op report with thread): it is the answer, so it may be longer. */
+export const DEEP_REPORT_MAX = 5500;
 const CARD_LOCKED = new Set(['Status', 'Decided By', 'Decided At', 'Slack Channel', 'Slack TS', 'Result', 'Agent']);
 
 const key = (cfg: Pick<Config, 'engineSecret'>) => createHash('sha256').update(`agent-area-link:${cfg.engineSecret}`).digest();
@@ -59,7 +64,7 @@ export function areaLinkOk(cfg: Pick<Config, 'engineSecret'>, a: string | null, 
 export const areaLinkHowTo = (link: string) =>
   `Decisions cards, System Issues and the Activity Log: read and write them through this link, not Airtable (they are moving to Postgres): ${link}\n` +
   `curl -X POST -H 'content-type: application/json' -d '<json>' '<link>' with {"op":"list","table":"decisions"|"issues"|"activity","formula":"{Status}='Waiting'","fields":["Title"],"max":50} · {"op":"get","table":…,"id":"rec…"} · {"op":"create","table":…,"fields":{"Title":"…"}} · {"op":"update","table":…,"id":"rec…","fields":{…}}. Fields by name. A card is made as you with Status New; only Alex approves.\n` +
-  `Your memory (shared with you in HQ chat): {"op":"create","table":"memory","fields":{"kind":"did"|"learned"|"decided"|"open","title":"one line","detail":"…"}}. At the end of the run: one memory line per fix or finding, then {"op":"report","summary":"3 short lines"} (it goes to your HQ chat with Alex).`;
+  `Your memory (shared with you in HQ chat): {"op":"create","table":"memory","fields":{"kind":"did"|"learned"|"decided"|"open","title":"one line","detail":"…"}}. At the end of the run: one memory line per fix or finding, then {"op":"report","summary":"3 short lines"} (it goes to your HQ chat with Alex). Deep work from HQ chat: add "thread":<the HQ thread from the item> (and "task":<HQ task #>) so the answer lands in the chat Alex asked in.`;
 
 type At = Pick<AirtableClient, 'list' | 'get' | 'create' | 'update'>;
 const byName = (t: AreaTable, fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [areaField(t, k)?.name ?? k, v]));
@@ -139,14 +144,29 @@ export async function applyAreaLink(db: Db, at: At, agent: string, body: unknown
 async function memoryOp(db: Db, agent: string, b: Record<string, any>, now: Date): Promise<{ status: number; body: Record<string, unknown> }> {
   try {
     if (b.op === 'report') {
+      // Deep work: the exact chat Alex asked in. Only this agent's own chat with a person; gone = the main chat.
+      let threadId: number | undefined; let fallback = false;
+      const rawThread = b.thread ?? b.thread_id;
+      if (rawThread !== undefined && rawThread !== null && rawThread !== '') {
+        const n = Number(rawThread);
+        if (!Number.isSafeInteger(n) || n <= 0) return { status: 400, body: { ok: false, error: 'thread: the HQ thread number from your start message' } };
+        const th = (await db.query(`SELECT agent, asked_by FROM hq_chat_threads WHERE id=$1`, [n])).rows[0];
+        if (th && (th.agent !== agent || th.asked_by !== 'user')) return { status: 403, body: { ok: false, error: `HQ thread ${n} is not your chat with Alex: report without "thread" to post in your main chat` } };
+        if (th) threadId = n; else fallback = true;
+      }
+      const rawTask = b.task ?? b.task_id;
+      const task = rawTask !== undefined && Number.isSafeInteger(Number(rawTask)) && Number(rawTask) > 0 ? Number(rawTask) : undefined;
+      const max = threadId ? DEEP_REPORT_MAX : REPORT_MAX;
       const summary = String(b.summary ?? '').replace(/\u0000/g, '').trim();
-      if (summary.length < 3) return { status: 400, body: { ok: false, error: 'summary: about 3 short lines of what this run did' } };
-      if (summary.length > REPORT_MAX) return { status: 400, body: { ok: false, error: `summary too long (max ${REPORT_MAX} characters): 3 short lines` } };
+      if (summary.length < 3) return { status: 400, body: { ok: false, error: threadId ? 'summary: the answer for Alex, result first' : 'summary: about 3 short lines of what this run did' } };
+      if (summary.length > max) return { status: 400, body: { ok: false, error: `summary too long (max ${max} characters)${threadId ? ': result first, short lines' : ': 3 short lines'}` } };
       const lines = summary.split('\n').map((l) => l.trim()).filter(Boolean);
-      const posted = await agentMessage(db, agent, `Run report (${etTime(now)}):\n${lines.join('\n')}`, { kind: 'update' }, now);
+      const head = threadId || fallback ? `Full check done (${task ? `HQ task #${task}, ` : ''}${etTime(now)}):` : `Run report (${etTime(now)}):`;
+      const posted = await agentMessage(db, agent, `${head}\n${lines.join('\n')}`, { kind: 'update', ...(threadId ? { threadId } : {}) }, now);
       const kind = MEMORY_KINDS.includes(b.kind) ? b.kind : 'did';
-      const memory = await addMemory(db, { agent, source: 'routine', kind, title: `Run report: ${lines[0]}`, detail: lines.slice(1).join('\n'), refs: { report: true, messages: posted.map((p) => p.messageId) }, at: now });
-      return { status: 200, body: { ok: true, posted: posted.length, memory } };
+      const memory = await addMemory(db, { agent, source: 'routine', kind, title: `${threadId || fallback ? 'Deep work report' : 'Run report'}: ${lines[0]}`, detail: lines.slice(1).join('\n'),
+        refs: { report: true, messages: posted.map((p) => p.messageId), ...(threadId || fallback ? { thread: Number(rawThread) } : {}), ...(task ? { task_id: task } : {}) }, at: now });
+      return { status: 200, body: { ok: true, posted: posted.length, memory, ...(threadId ? { thread: threadId } : {}), ...(fallback ? { thread: null, note: 'that chat no longer exists: posted in your main chat' } : {}) } };
     }
     if (b.op !== 'create') return { status: 400, body: { ok: false, error: 'memory is create-only: {"op":"create","table":"memory","fields":{…}}' } };
     const f = b.fields && typeof b.fields === 'object' && !Array.isArray(b.fields) ? b.fields as Record<string, unknown> : null;
