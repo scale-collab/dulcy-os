@@ -61,6 +61,7 @@ import { agencyPerf, dropOldRate, perfLines, perfText, pool, cleanOldRates } fro
 import { alexVoice } from './alexVoice.js';
 import { BUSINESS_PHONE_PROMPT, phonesKind, wantsBusiness, wantsMobile, type PhonesKind } from '../leadlist/phones.js';
 import { rulesFor } from './rulesDigest.js';
+import { excludedText, listSourceFrom, LIST_SOURCE_LABEL, EXCLUDE_REASONS, INTERESTED_STATUSES, DEFAULT_QUIET_DAYS, type ListSource, type SourceOpts } from '../leadlist/listSource.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
 
@@ -156,7 +157,9 @@ export const Plan = z.object({
  * Claude's API refuses a structured form with many optional fields ("Schema is too complex", 2026-12-01 ET 11-30
  * night, plans 17+ failed). Saved plans keep the optional shape (Plan), so older plans still read. */
 export const PlanAsk = Plan.required({ requirements: true, offer: true, goal_why: true, inboxes_for_campaign: true, inboxes_why: true, learned: true, move_why: true, thesis_why: true, who_plain: true, opportunity: true, offer_why: true, success: true, tests: true, comparables: true, thin: true, timing: true, take: true });
-export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null; direct_only?: boolean };
+export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null; direct_only?: boolean;
+  /** Where the list comes from (Alex 2026-12-11), set by the engine from Alex's brief, never by the model: DiscoLike (default) or past replies. */
+  list_source?: ListSource; source_opts?: SourceOpts | null };
 
 export function thesisText(p: PlanT): string {
   p = shownPlan(p);
@@ -205,6 +208,7 @@ Follow Alex's rules exactly (next-campaign rules and campaign SOP below; RULES.m
 - Comparables are apples to apples: reuse results only from a comparable industry + offer + buyer type; a weak match says so (med spa → roofers: both local businesses); a non-comparable one is never used (vocational schools → rehabs). List them in comparables.
 - tests: 2-10 real tests (offer, pain, job titles, segment); never CTA wording or send times. A revival of old interested leads may have none: say so.
 - Imperfect data never blocks a plan: use what exists, say what is thin in one line (thin), move on.
+- List sources (Alex 2026-12-11): the list comes from DiscoLike's company search unless Alex's brief asks for leads already in EmailBison (past / previous interested leads, past replies, a revive, "quiet N days"). Then the engine imports those people from the client's workspaces itself (no company search, no filters): write the plan for people who already replied once (a revive thread: what changed, a fresh reason to talk), keep targeting to one plain line about that audience, tests may be none, lead_goal 0.
 - Small, short campaigns are rare and deliberate: only a timing-driven idea (e.g. Black Friday / Cyber Monday for e-commerce clients, spring apparel). Then fill timing and say it is timing-driven.
 ${INDUSTRY_NOTES}`;
 /** Atlas's plan-card instructions with Alex's voice profile (Talk like Alex, 2026-11-30): the cards read like Alex. */
@@ -215,7 +219,9 @@ export interface PlanRow { id: number; trigger_key: string; ws_rec: string; clie
   /** A list-only plan (Alex 2026-12-02): the list steps up to MillionVerifier, capped at list_cap companies; no campaign. */
   list_only?: boolean; list_cap?: number | null; list_name?: string | null;
   /** Phone numbers after Verify (Alex 2026-12-02): mobile (LeadMagic), business (DiscoGen, the company's website), both, none. */
-  list_phones?: string | null }
+  list_phones?: string | null;
+  /** Where the list comes from (Alex 2026-12-11): 'discolike' (default) or 'past_replies' (leads already in EmailBison); its settings. */
+  list_source?: ListSource | string | null; source_opts?: SourceOpts | null }
 
 // ---------- List only (Alex, 2026-12-02: "build the list only one, emails only") ----------
 /** Companies a list-only plan pulls when no number is given, and the most one may pull. */
@@ -256,9 +262,9 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
   if (changes) out.push(`Alex requested these changes to the plan, oldest first (all of them still apply; where two conflict, the newer wins; revise it so it does exactly this; keep what he did not mention):\n${changes}`);
   return out.join('\n\n');
 }
-const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];
+const OPEN = ['planning', 'import', 'filters', 'tam', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
-export const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
+export const ACTIVE = ['planning', 'import', 'filters', 'tam', 'sample', 'approval1', 'expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval_ladder: true, approval2: true, prospect_email: true };
 /** The Lead List job each state waits for. */
 const STEPS: Record<string, { after: string }> = {
@@ -321,6 +327,16 @@ export function cleanPlanName<T extends Pick<PlanT, 'campaign_name' | 'targeting
  */
 export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, alexText = '', standing: readonly string[] = []): Record<string, unknown> {
   const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText), ...segFromBrief(p.targeting ?? ""), ...standing])];
+  // Past replies (Alex 2026-12-11): the same list screen fields, but no Generate Filters (no company search, no ladder):
+  // the engine imports the leads itself (leadlist.import_source); direct (person) emails only.
+  if (p.list_source === 'past_replies') {
+    return {
+      [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: withoutMailExclusions(p.targeting), [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
+      [F.includeDirect]: true, [F.includeGeneric]: false, [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec],
+      [F.engineMessage]: `List source: ${LIST_SOURCE_LABEL.past_replies} (no company search). The engine imports the leads, then approval 1.`,
+      ...segExcludeFields(exclude),
+    };
+  }
   return {
     // Airtable's main column is "File Name": the same name, or the list shows blank in links and views (2026-12-02).
     [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: withoutMailExclusions(p.targeting), [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
@@ -463,6 +479,8 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const docs = await clientDocsFor(ctx.db, cfg, at, row.ws_rec);
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   const fromAlex = alexInput(row);
+  // Where the list comes from (Alex 2026-12-11): DiscoLike unless Alex's words ask for leads already in EmailBison.
+  const src = planSource(row);
   // Several plans per client at once (Alex 2026-11-30): Atlas sees the client's other plans in progress, so this one differs.
   const siblings = (await plansInProgress(ctx.db, [row.ws_rec])).filter((p) => p.id !== row.id);
   // Round 3 (Alex 2026-11-30): proof and the offer are searched for before anything is called UNKNOWN; list goals
@@ -482,6 +500,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const user = [
     `Client: ${wsName}. Trigger: ${row.trigger_key.startsWith('new:') ? 'new client, first campaign' : row.trigger_key.startsWith('hq:') ? 'Alex pressed New campaign in HQ' : `campaign past 60% sent (${row.trigger_key})`}.`,
     ...(fromAlex ? [fromAlex] : []),
+    ...(src.list_source === 'past_replies' ? [`List source: ${LIST_SOURCE_LABEL.past_replies} (the engine imports them; no company search): ${sourceOptsText(src.source_opts)}. Plan a revive campaign for people who already replied once.`] : []),
     ...(siblings.length ? [`Other campaign plans for this client in progress right now (their companies are kept out of this list automatically): ${siblings.map((p) => p.name || `plan #${p.id} (not planned yet)`).join('; ')}. Give this campaign its own name and a different audience or angle, unless Alex's brief says otherwise.`] : []),
     `Recommended move (Alex's SOP, computed): ${rec.move}. ${rec.why}`,
     `Offer (client record):\n${offer || 'UNKNOWN'}`,
@@ -525,6 +544,8 @@ export const atlasPlanStage: Stage = async (ctx) => {
   }
   cleanPlanName(plan);
   plan.sizing = withPlanShare(sizing, plan);
+  plan.list_source = src.list_source;
+  if (src.source_opts) plan.source_opts = src.source_opts;
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).
   const campaignRec = await ctx.step('campaign', async () => {
     if (row.campaign_rec) return row.campaign_rec;
@@ -548,10 +569,14 @@ export const atlasPlanStage: Stage = async (ctx) => {
     });
   }
   const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, leadListFields(plan, row.ws_rec, campaignRec, [row.brief, row.plan_feedback].filter(Boolean).join('\n'), standingSegRules(file?.text))));
-  await ctx.db.query(`UPDATE campaign_plans SET state=CASE WHEN state='planning' THEN 'filters' ELSE state END, plan=$2, campaign_rec=$3, lead_list_rec=$4, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), campaignRec, listRec]);
+  const imports = src.list_source === 'past_replies';
+  await ctx.db.query(`UPDATE campaign_plans SET state=CASE WHEN state='planning' THEN $5 ELSE state END, plan=$2, campaign_rec=$3, lead_list_rec=$4, list_source=$6, source_opts=$7, updated_at=now() WHERE id=$1`,
+    [row.id, JSON.stringify(plan), campaignRec, listRec, imports ? 'import' : 'filters', src.list_source, src.source_opts ? JSON.stringify(src.source_opts) : null]);
+  // Past replies: the engine imports the list itself (never Generate Filters, never DiscoLike).
+  if (imports) await queueImport(ctx.db, cfg, { id: row.id, lead_list_rec: listRec, plan_round: row.plan_round, plan });
   const revised = Boolean(row.plan_feedback && row.lead_list_rec);
   await logActivity(cfg, { event: `${revised ? 'Campaign plan revised with your changes' : 'Next campaign planned'}: ${plan.campaign_name}`, type: 'Step done', agent: 'Atlas', details: thesisText(plan), jobId: ctx.job.id }, at);
-  return { message: `${revised ? 'Revised' : 'Planned'} ${plan.campaign_name} (${plan.move.replace(/_/g, ' ')}); Generate Filters pressed`, campaignRec, listRec };
+  return { message: `${revised ? 'Revised' : 'Planned'} ${plan.campaign_name} (${plan.move.replace(/_/g, ' ')}); ${imports ? `importing the list from ${LIST_SOURCE_LABEL.past_replies} (${sourceOptsText(src.source_opts)})` : 'Generate Filters pressed'}`, campaignRec, listRec, listSource: src.list_source };
 };
 
 /**
@@ -981,6 +1006,8 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       if (r.copy_state === 'ready') { if (!ctx.dryRun) await postApproval2(ctx, at, r); say('rewritten copy → approval 2 posted'); }
       continue;
     }
+    // An imported list (past replies, 2026-12-11): the engine's own import job, before the Lead List has any Engine Status.
+    if (r.state === 'import') { await advanceImport(ctx, at, r, say); continue; }
     const ll = await at.get(LEAD_LISTS, r.lead_list_rec, [F.engineStatus, F.engineAction, F.engineJobId, F.expansionTarget, F.tamCheck, F.sourceCount, F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.contactGood, F.contactBad, F.contactFitRate, F.contactSummary, F.leads, F.finalDirect, F.finalGeneric, F.verifyGood, F.verifyRisky, F.verifyBad, F.engineMessage, F.useLeadMagic, F.contactFiltersJson, F.filtersJson, LL.qa]);
     if (!ll) continue;
     const st = val(ll.fields[F.engineStatus]); const pending = !!val(ll.fields[F.engineAction]);
@@ -1277,6 +1304,125 @@ async function advanceTam(ctx: Parameters<Stage>[0], at: AirtableClient, r: Plan
   await setState('sample'); say(`${why} → first 100 sample`);
 }
 
+// ---------- List sources (Alex, 2026-12-11: "campaign lists come from more than one source") ----------
+// DiscoLike stays the default and runs exactly as before. A plan whose brief asks for leads already in EmailBison
+// (past_replies) gets its list from leadlist.import_source instead: no Generate Filters, no TAM, no sample, no ladder.
+// The imported list then goes through the same steps (approval 1, Verify and Finalize, copy, QA, approval 2, build,
+// launch checks). Never a silent DiscoLike fallback: a failed, dry-run or empty import stops the plan with the reason.
+/** The plan's list source from Alex's brief and changes (listSourceFrom); a past-replies source already on the plan stays. Pure. */
+export function planSource(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'list_source' | 'source_opts'>): { list_source: ListSource; source_opts: SourceOpts | null } {
+  const fromText = listSourceFrom([row.brief, row.plan_feedback].filter(Boolean).join('\n'));
+  if (fromText.list_source === 'discolike' && row.list_source === 'past_replies') return { list_source: 'past_replies', source_opts: row.source_opts ?? null };
+  return fromText;
+}
+/** Is this plan's list imported (not a DiscoLike company search)? Pure. */
+export const importsList = (r: Pick<PlanRow, 'list_source'>) => r.list_source === 'past_replies';
+/** "workspaces 65 + 66 · reply type Interested, … · quiet 45+ days". Pure. */
+export function sourceOptsText(o: SourceOpts | null | undefined): string {
+  const x = o ?? {};
+  return [x.workspaces?.length ? `workspace${x.workspaces.length === 1 ? '' : 's'} ${x.workspaces.join(' + ')}` : "the client's own workspace",
+    x.statuses === undefined || x.statuses.length ? `reply type ${(x.statuses ?? INTERESTED_STATUSES).join(', ')}` : 'any reply type',
+    `quiet ${x.quiet_days ?? DEFAULT_QUIET_DAYS}+ days`, x.include_free ? 'free-mail kept' : ''].filter(Boolean).join(' · ');
+}
+/** What leadlist.import_source returns (stages/importSource.ts). */
+export interface ImportResult {
+  source: string; workspaces: number[]; workspaceNames?: string[]; statuses?: string[]; quietDays?: number; filters?: string;
+  found: number; excluded: Record<string, number>; excludedTotal: number; imported: number; companies: number;
+  sample?: { name: string; company: string; email: string; signal: string }[]; sheet?: { url: string }; message?: string; dryRun?: boolean; truncated?: boolean;
+}
+const IMPORT_KIND = 'leadlist.import_source';
+/** Queue the import of a plan's list. `tag` makes a retry (campaign-plan-continue) a new job. */
+export async function queueImport(db: Db, cfg: Pick<Config, 'dryRun' | 'liveStages'>, r: { id: number; lead_list_rec: string | null; plan_round?: number; plan?: PlanT | null }, tag: string = `r${r.plan_round ?? 1}`) {
+  if (!r.lead_list_rec) return null;
+  const d = STAGES[IMPORT_KIND];
+  const q = await enqueue(db, { kind: IMPORT_KIND, recordId: r.lead_list_rec, input: { planId: r.id }, requestId: `plan-import:${r.id}:${r.lead_list_rec}:${tag}`,
+    dryRun: cfg.dryRun && !cfg.liveStages.includes(IMPORT_KIND), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
+  await recordHandoff(db, { from: 'Atlas', to: 'Scout', title: `Import past replies: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+    detail: `Plan ${r.id}: the list comes from ${LIST_SOURCE_LABEL.past_replies} (${sourceOptsText(r.plan?.source_opts)}), not DiscoLike. Scout imports it with the usual exclusions.`, jobKind: IMPORT_KIND, jobId: q.job.id, dryRun: q.job.dry_run, key: `plan:${r.id}:import:${r.lead_list_rec}:${tag}` });
+  return q.job;
+}
+/** The plan's latest import job (any status); undefined = none yet. */
+export async function lastImport(db: Db, r: Pick<PlanRow, 'id' | 'lead_list_rec'>): Promise<{ id: number; status: string; error: string | null; result: ImportResult | null; dry_run: boolean } | undefined> {
+  if (!r.lead_list_rec) return undefined;
+  return (await db.query(`SELECT id, status, error, result, dry_run FROM jobs WHERE kind=$1 AND record_id=$2 AND request_id LIKE $3 ORDER BY id DESC LIMIT 1`,
+    [IMPORT_KIND, r.lead_list_rec, `plan-import:${r.id}:%`])).rows[0];
+}
+/** Why an ended import cannot go on to approval 1 ('' = it can). Never a DiscoLike fallback. Pure. */
+export function importBlocked(planId: number, j: { status: string; error: string | null; result: ImportResult | null; dry_run: boolean }): string {
+  const again = `Nothing was taken from DiscoLike. Fix it, then campaign-plan-continue ${planId}`;
+  const cut = (t: unknown, n: number) => String(t ?? '').replace(/\s+/g, ' ').slice(0, n).trim().replace(/[.\s]+$/, '');
+  if (j.status !== 'succeeded') return `past replies import ${j.status}: ${cut(j.error ?? 'no reason given', 300)}. ${again}`;
+  if (j.dry_run || j.result?.dryRun) return `past replies import ran as a dry run (leadlist.import_source is not in LIVE_STAGES), nothing imported: ${cut(j.result?.message, 300)}. Add it to LIVE_STAGES, then campaign-plan-continue ${planId}`;
+  if (!j.result?.imported) return `past replies import found nothing to use: ${cut(j.result?.message ?? 'no leads', 400)}. ${again} (or change the brief with Request changes)`;
+  return '';
+}
+/** State "import": once the import job ends, approval 1 (with the import's counts) or stuck with the reason. */
+async function advanceImport(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, say: (s: string) => void) {
+  const j = await lastImport(ctx.db, r);
+  if (!j) { if (!ctx.dryRun) await queueImport(ctx.db, ctx.cfg, r); say('importing the list from past replies (queued)'); return; }
+  if (!['succeeded', 'failed', 'needs_review', 'cancelled'].includes(j.status)) { say('importing the list from past replies'); return; }
+  const why = importBlocked(r.id, j);
+  if (why) {
+    if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='stuck', plan_error=$2, updated_at=now() WHERE id=$1 AND state='import'`, [r.id, why.slice(0, 1000)]);
+    say(why); return;
+  }
+  const a = await approval1Card(ctx.db, at, ctx.cfg, r);
+  if (!ctx.dryRun) {
+    const dec = await at.create(DECISIONS, { [DF.title]: a.title, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: r.client, [DF.issue]: a.issue, [DF.checked]: a.checked, [DF.fix]: a.fix, [DF.details]: a.details, [DF.action]: 'Approve Campaign Plan', [DF.actionInput]: JSON.stringify({ planId: r.id }) });
+    await ctx.db.query(`UPDATE campaign_plans SET state='approval1', decision_rec=$2, updated_at=now() WHERE id=$1`, [r.id, dec]);
+  }
+  say(`imported ${j.result!.imported.toLocaleString('en-US')} past leads → approval 1 posted`);
+}
+/**
+ * campaign-plan-continue for a past-replies plan stuck before approval 1 (the import failed, ran dry or found nothing):
+ * the import runs again as a new job and the plan waits for it. Returns what it did, or undefined when it does not apply.
+ */
+export async function continueImport(db: Db, cfg: Pick<Config, 'dryRun' | 'liveStages'>, planId: number): Promise<string | undefined> {
+  const r = (await db.query(`SELECT id, state, lead_list_rec, list_source, decision_rec, plan_round, plan FROM campaign_plans WHERE id=$1`, [planId])).rows[0] as PlanRow | undefined;
+  if (!r || !importsList(r) || r.state !== 'stuck' || r.decision_rec || !r.lead_list_rec) return undefined;
+  const job = await queueImport(db, cfg, r, `retry-${Date.now()}`);
+  await db.query(`UPDATE campaign_plans SET state='import', plan_error=NULL, updated_at=now() WHERE id=$1 AND state='stuck'`, [planId]);
+  return `back at "import": the past replies import runs again (job ${job?.id ?? '?'}${job?.dry_run ? ', dry run: leadlist.import_source is not in LIVE_STAGES' : ''})`;
+}
+/** The ladder an imported list keeps: no company search, so nothing to climb (climbLadder never presses Expand). */
+export const IMPORTED_LADDER: LadderState = { type: 'test', goalLeads: null, capacity: null, tam: null, label: 'Imported list (no company search)', target: 0, rungs: [], approvedTo: 0, ended: 'source', note: 'past replies: no company search, no ladder' };
+/**
+ * Approval 1 for an imported list (Alex 2026-12-11): the plan's thesis, then where the list came from (source and
+ * workspaces), its filters (reply types, quiet days), found → excluded by reason → imported, 5 sample rows and the
+ * sheet. No TAM, no company filters, no first-100 fit lines (there was no company search). Pure.
+ */
+export function importApprovalText(p: PlanT, imp: ImportResult | null, alex: { brief?: string | null; changes?: string | null; client?: string | null } = {}): CardText {
+  const shown = shownPlan(p);
+  const facts: PlanFacts = { client: alex.client };
+  const take = takeText(shown.take || takeFallback(shown, { expect: false }));
+  const ws = imp?.workspaces?.length ? `workspace${imp.workspaces.length === 1 ? '' : 's'} ${imp.workspaces.join(' + ')}${imp.workspaceNames?.length ? ` (${imp.workspaceNames.join(', ')})` : ''}` : sourceOptsText(p.source_opts).split(' · ')[0];
+  const issue = [`Atlas's take: ${take}`, ...sectionLines(thesisSections(shown, facts)),
+    `List: ${imp ? `${n0(imp.imported)} past leads already in EmailBison` : 'past leads already in EmailBison (import result UNKNOWN)'}, no company search`,
+    shown.thin?.trim() ? `Thin data: ${shown.thin.trim()}` : ''].filter(Boolean);
+  const domain = (e: string) => e.split('@').pop() ?? '';
+  const checked = [
+    `List source: ${LIST_SOURCE_LABEL.past_replies}, ${ws} (no DiscoLike search)`,
+    `Filters: ${imp?.filters ?? sourceOptsText(p.source_opts)}`,
+    imp ? `Found ${n0(imp.found)} → excluded ${n0(imp.excludedTotal)} → imported ${n0(imp.imported)} (${n0(imp.companies)} companies)${imp.truncated ? ' · only the first 20,000 rows were read' : ''}` : 'Counts: UNKNOWN (the import result could not be read)',
+    imp && imp.excludedTotal ? `Excluded: ${excludedText(imp.excluded)}` : '',
+    imp?.sample?.length ? `Sample:\n${imp.sample.slice(0, 5).map((x) => `- ${x.name || 'name UNKNOWN'}, ${x.company || 'company UNKNOWN'} (${domain(x.email)}): ${x.signal}`).join('\n')}` : '',
+    imp?.sheet?.url ? `Sheet: ${imp.sheet.url}` : '',
+    shown.questions_for_alex?.length ? `Questions for you:\n${shown.questions_for_alex.map((q) => `- ${q}`).join('\n')}` : '',
+  ].filter(Boolean);
+  const team = [
+    [alex.brief?.trim() && `Your brief: ${alex.brief.trim()}`, alex.changes?.trim() && `Your changes: ${alex.changes.trim()}`].filter(Boolean).join('\n'),
+    planFull(p, facts).join('\n'),
+    `How the list is made: the people already in the client's EmailBison ${ws}, with the usual exclusions (${Object.values(EXCLUDE_REASONS).join('; ')}). Then MillionVerifier (Verify and Finalize), QA and approval 2 as usual.`,
+  ].filter(Boolean);
+  return {
+    title: `Approve campaign plan: ${p.campaign_name}`,
+    issue: issue.join('\n'),
+    checked: checked.join('\n\n'),
+    fix: `✅ = verify these ${imp ? n0(imp.imported) : ''} emails (Verify and Finalize, prepaid MillionVerifier credits) and Scribe writes the copy. No company search, nothing new pulled.\n❌ = stop here, nothing more is spent.`.replace('these  emails', 'these emails'),
+    details: team.join('\n\n'),
+  };
+}
+
 /** A percent as 0-100. Airtable percent fields hand back a fraction ("0.886" = 88.6%); text like "89%" is
  *  already a percent. Bug 2026-11-28: 0.886 was read as 0.886% and a 89%-usable contact sample asked Alex. */
 export const pctNum = (s: string) => {
@@ -1312,6 +1458,10 @@ export interface ListFacts {
   requirements?: RequirementResult[] | null;
   /** The list's saved company filters (DiscoLike Company Filters JSON); null = not read. */
   filters?: Record<string, unknown> | null;
+  /** Where the list came from (2026-12-11): absent = DiscoLike; 'past_replies' = imported (no company search, no TAM). */
+  source?: string;
+  /** The import's counts (found → excluded → imported) for an imported list; null = not read. */
+  imported?: ImportResult | null;
 }
 // ---------- The list funnel with a quality score per line (Alex 2026-11-30 evening: "I want to know the usage
 // percentage… the amount of companies, your total number of contacts, and your finalized leads… If you say you
@@ -1367,6 +1517,23 @@ export function judgedGoal(x: ListFacts): { leads: number; against: 'goal' | 'ma
 export function finalLeadsScore(x: ListFacts): { score: Score; vs: number; against: 'goal' | 'market' } {
   const j = judgedGoal(x);
   return { score: score((x.leads / j.leads) * 100, NORMS.finalLeads), vs: j.leads, against: j.against };
+}
+/**
+ * The funnel of an imported list (past replies, 2026-12-11): where it came from, found → excluded → imported, the
+ * emails verified and the final leads (as a share of the imported leads). No market, no company fit lines. Pure.
+ */
+export function importFunnelLines(x: ListFacts): string[] {
+  const imp = x.imported;
+  const base = imp?.imported ?? (known(x.contactsUsable) ? x.contactsUsable : null);
+  const checked = x.good + x.risky + (x.bad ?? 0);
+  const good = checked > 0 ? pctOf(x.good, checked) : null;
+  const share = base ? pctOf(x.leads, base) : null;
+  return [
+    `List source: ${LIST_SOURCE_LABEL.past_replies}${imp?.workspaces?.length ? `, workspace${imp.workspaces.length === 1 ? '' : 's'} ${imp.workspaces.join(' + ')}` : ''} (no company search)`,
+    imp ? `Past leads: ${n0(imp.found)} found → ${n0(imp.excludedTotal)} excluded → ${n0(imp.imported)} imported (${n0(imp.companies)} companies)` : `Past leads imported: ${base !== null ? n0(base) : 'UNKNOWN'}`,
+    `Emails verified: ${n0(x.good)} good${good !== null ? ` (${good}%)` : ''} · ${n0(x.risky)} risky · ${known(x.bad) ? n0(x.bad) : 'UNKNOWN'} bad${good !== null && known(x.bad) ? ` · ${score(good, NORMS.verifyGood)}` : ''}`,
+    `Final leads: ${n0(x.leads)} (${n0(x.direct)} direct · ${n0(x.generic)} generic)${share !== null ? ` · ${share}% of the imported leads` : ''}${x.sheet ? ` · Sheet: ${x.sheet}` : ''}`,
+  ];
 }
 /**
  * The funnel, one line each: Companies found → usable (%) · Contacts found → usable (%) · Emails verified good (%) ·
@@ -1492,8 +1659,10 @@ export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string
   ].filter(Boolean);
   return {
     title: `Approve copy + list: ${p.campaign_name}`,
-    issue: [atlasTake(p, copy, list, issues, take), list ? (marketLine(list.tam ?? null) || marketLine(list.market?.matching ?? null, 'DiscoLike filter count') || 'Market: UNKNOWN (Check TAM did not count it)') : '',
-      ...funnelLines(list), goalLine(g), list ? shortfallLine(lad, list.leads, list.market, g?.type === 'max' ? null : g?.leads) : '', requirementsLine(list?.requirements)].filter(Boolean).join('\n'),
+    // An imported list (past replies): no market, goal or shortfall lines (there was no company search).
+    issue: (list?.source === 'past_replies' ? [atlasTake(p, copy, list, issues, take), ...importFunnelLines(list)]
+      : [atlasTake(p, copy, list, issues, take), list ? (marketLine(list.tam ?? null) || marketLine(list.market?.matching ?? null, 'DiscoLike filter count') || 'Market: UNKNOWN (Check TAM did not count it)') : '',
+        ...funnelLines(list), goalLine(g), list ? shortfallLine(lad, list.leads, list.market, g?.type === 'max' ? null : g?.leads) : '', requirementsLine(list?.requirements)]).filter(Boolean).join('\n'),
     checked: copyBlocks(copy, copy.email1.map((_, i) => p.angles?.[i]?.tests)),
     fix: APPROVAL2_FIX[path],
     details: team.join('\n'),
@@ -1564,6 +1733,12 @@ export type CardCfg = { listYieldEstimates?: Record<string, number> | null; lead
  * and what cards-refresh writes back. Details end with the record ids. `o.site` = false: do not read the client's website.
  */
 export async function approval1Card(db: Db, at: Pick<AirtableClient, 'get' | 'list'>, cfg: CardCfg, r: PlanRow, fields?: Record<string, unknown>, o: { site?: boolean; fetchImpl?: typeof fetch } = {}): Promise<CardText> {
+  // An imported list (past replies): the source, its filters and counts; no TAM, no company sample (2026-12-11).
+  if (importsList(r)) {
+    const j = await lastImport(db, r);
+    const a = importApprovalText(r.plan!, j?.status === 'succeeded' ? j.result : null, { brief: r.brief, changes: r.plan_feedback, client: r.client });
+    return { ...a, details: `${a.details}\nLead List ${r.lead_list_rec}, Campaign ${r.campaign_rec}. Plan ${r.id}.` };
+  }
   const f = fields ?? (r.lead_list_rec ? (await at.get(LEAD_LISTS, r.lead_list_rec, [F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.tamCheck, F.filtersJson]))?.fields : undefined) ?? {};
   const plan: PlanT = !freshSizing(r.plan!.sizing) ? { ...r.plan!, sizing: (await readPlanSending(cfg, at, r)) ?? r.plan!.sizing ?? null } : r.plan!;
   const offer = isUnknown(plan.offer) ? await offerFor(db, at, r) : null;
@@ -1591,8 +1766,12 @@ export function approval2Goal(plan: PlanT | null, list: ListFacts, leadMax: bool
 export async function approval2Card(db: Db, at: Pick<AirtableClient, 'get'> & Partial<Pick<AirtableClient, 'list'>>, r: PlanRowX, list?: ListFacts, cfg: CardCfg = {}, out?: { goal?: ReturnType<typeof judgedGoal> }): Promise<CardText> {
   // A rewrite (client or Alex feedback) posts approval 2 again: read the list so the card still shows the leads.
   if (!list && r.lead_list_rec) { const ll = await at.get(LEAD_LISTS, r.lead_list_rec, LIST_FACT_FIELDS); if (ll) list = listFacts(ll.fields, r.ladder); }
-  if (list && list.market == null) list = { ...list, market: await marketFacts(db, r.lead_list_rec) };
-  if (list) {
+  // An imported list (past replies, 2026-12-11): judged against what was imported, not a market or a 2-week goal.
+  if (list && importsList(r)) {
+    const j = await lastImport(db, r);
+    list = { ...list, source: 'past_replies', imported: j?.status === 'succeeded' ? j.result : null, goal: { type: 'test', leads: Math.max(1, j?.result?.imported ?? list.contactsUsable ?? list.leads), why: 'every past lead that passed the exclusions', source: 'market' } };
+  } else if (list) {
+    if (list.market == null) list = { ...list, market: await marketFacts(db, r.lead_list_rec) };
     // Judged against today's goal rules (2 weeks of sending capped by the market; lead-maxing), never an old inbox-capacity
     // goal or the plan's own guessed number. A plan with no sizing read (older plans, inboxes UNKNOWN) reads it live now.
     const live = r.plan && !freshSizing(r.plan.sizing) && at.list ? await readPlanSending(cfg, { list: at.list.bind(at) }, r).catch(() => null) : null;
@@ -1640,7 +1819,7 @@ async function postApproval2(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
     [DF.details]: a.details, [DF.action]: 'Approve Campaign Copy', [DF.actionInput]: JSON.stringify({ planId: r.id }) });
   await ctx.db.query(`UPDATE campaign_plans SET state='approval2', decision2_rec=$2, updated_at=now() WHERE id=$1`, [r.id, dec]);
   // The real list numbers, per client and per industry, for later plans' goals (round 3). Never blocks the card.
-  if (list && r.plan) await recordListActuals(ctx.db, { plan_id: r.id, ws_rec: r.ws_rec, client: r.client, market: marketName(r.plan), audience: expectedYield(planAudienceText(r.plan)).key,
+  if (list && r.plan && !importsList(r)) await recordListActuals(ctx.db, { plan_id: r.id, ws_rec: r.ws_rec, client: r.client, market: marketName(r.plan), audience: expectedYield(planAudienceText(r.plan)).key,
     tam: list.tam ?? null, companies: list.companies ?? null, usable: list.usable ?? null, leads: list.leads, goal: ladderGoal(r.plan, planLeadMax(ctx.cfg, r)).leads, lead_max: planLeadMax(ctx.cfg, r) })
     .catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'list actuals not saved', plan: r.id, err: String(e).slice(0, 200) })));
 }
@@ -1922,6 +2101,17 @@ export const planApprovedStage: Stage = async (ctx) => {
   const r = (await ctx.db.query('SELECT * FROM campaign_plans WHERE id=$1', [i.planId])).rows[0] as PlanRowX | undefined;
   if (!r?.lead_list_rec) throw new PermanentError(`campaign plan ${i.planId} not found or has no lead list`);
   if (r.state !== 'approval1') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
+  // An imported list (past replies, 2026-12-11): nothing to search or expand; ✅ verifies the imported emails.
+  if (importsList(r)) {
+    if (ctx.dryRun) return { message: `Would press Verify and Finalize on ${r.plan?.campaign_name ?? r.lead_list_rec} (imported past replies, no company search) and start the copy (dry run)` };
+    await ctx.step('verify', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.engineAction]: 'Verify and Finalize' }));
+    await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Verify and Finalize: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+      detail: `Alex approved the plan and the imported past replies. Atlas pressed Verify and Finalize (MillionVerifier); no company search.`, key: `plan:${r.id}:approval1:Verify and Finalize` });
+    const hi = await chatHandoff(ctx.db, r.decision_rec ?? '').catch(() => null);
+    await ctx.db.query(`UPDATE campaign_plans SET state='verify', copy_state='queued', ladder=$2${hi ? ', chat_agreed=$3' : ''}, updated_at=now() WHERE id=$1`, hi ? [r.id, JSON.stringify(IMPORTED_LADDER), handoffText(hi)] : [r.id, JSON.stringify(IMPORTED_LADDER)]);
+    await logActivity(cfg, { event: `Campaign plan approved: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `Imported past replies approved; Verify and Finalize pressed; Scribe is writing the copy.${hi ? `\nAgreed in chat (in Scribe's brief): ${hi.agreed}` : ''}`, jobId: ctx.job.id }, at);
+    return { message: `Approved: ${r.plan?.campaign_name ?? ''}. Verify and Finalize pressed on the imported past replies; Scribe writes the copy.` };
+  }
   // The first pull is sized by yield math (Alex 2026-11-30): goal ÷ expected yield × 1.2, capped by the TAM.
   const lad = await ctx.step('ladder', async () => {
     const ll = await at.get(LEAD_LISTS, r.lead_list_rec!, [F.tamCheck]);
