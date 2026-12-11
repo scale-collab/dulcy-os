@@ -76,6 +76,11 @@ For Dulcy campaign decisions, ground the answer in this order:
 If current data conflicts with historical notes, prefer current data and call out the conflict.
 Do not invent client proof, guarantees, pain points, results, or targeting criteria.
 
+## List sources (Alex, 2026-12-11)
+- A plan's list comes from the source the brief asks for. **DiscoLike** (new companies) is the default. **Past leads already in EmailBison** (past interested leads, quiet N+ days, from the client's workspaces, active or inactive) is a second source. Later: a client's own sheet or CSV, others.
+- Every source goes through the same channels: contacts land where the pipeline expects them, then dedupe, do-not-contact and bounced removed, verification, QA, Scribe's copy, approval cards, build in the right workspace, launch checks.
+- If the brief asks for a source the plan cannot use yet, say so plainly and propose the next step. Never fall back to a DiscoLike search on a brief that asked for something else.
+
 ## New client workflow
 
 **AI reply settings (Alex 2026-11-28):** when a new client starts, Atlas drafts its AI replier settings (engine `atlas.replier_draft`: default template + onboarding answers + client file; Approval Required, every reply type reviewed) and posts one Decision card "Approve AI reply settings for <client>". ✅ writes them, Request changes redrafts, ❌ keeps the defaults. Never switch on automatic sending; Alex does that. Check any client with HQ `GET /hq/api/clients/<id>/replier/check`. See `engine/GUIDE.md` → "AI reply settings per client".
