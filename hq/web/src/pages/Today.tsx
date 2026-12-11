@@ -414,9 +414,9 @@ export function BriefBody({ body }: { body: string }) {
   const sections = briefSections(body).filter((s) => !SHOWN_ELSEWHERE.test(s.title));
   const isKey = (s: BriefSection) => /^(Bottom line|Waiting on you|Do first|Team update)/i.test(s.title);
   return (
-    <div className="divide-y divide-line">
+    <div className="divide-y divide-line">{/* white, dark text: no gray band (Alex 2026-12-11: "dont like the gray on gray") */}
       {!sections.length && <div className="px-5 py-4"><Markdown text={body} /></div>}
-      {sections.map((s, i) => <div key={i} className={cx('px-5', s.sub ? 'pb-1 pt-4' : 'py-4', isKey(s) && 'bg-sunken/50')}><BriefBlock s={s} big={isKey(s)} /></div>)}
+      {sections.map((s, i) => <div key={i} className={cx('px-5', s.sub ? 'pb-1 pt-4' : 'py-4')}><BriefBlock s={s} big={isKey(s)} /></div>)}
     </div>
   );
 }
@@ -427,12 +427,12 @@ function BriefBlock({ s, big }: { s: BriefSection; big?: boolean }) {
       {s.title && (s.sub
         ? <div className="-mt-3 text-xs font-semibold uppercase tracking-wide text-muted">{s.title}</div>
         : <div className={cx('font-semibold', big ? 'text-[15px] text-fg' : 'text-sm text-fg')}>{s.title}</div>)}
-      {s.text && <div className={cx('mt-1 whitespace-pre-line leading-relaxed text-fg-2', big ? 'text-[15px]' : 'text-sm')}><Inline text={s.text} /></div>}
+      {s.text && <div className={cx('mt-1 whitespace-pre-line leading-relaxed text-fg', big ? 'text-[15px]' : 'text-sm')}><Inline text={s.text} /></div>}
       {!!s.pills?.length && <div className="mt-2 flex flex-wrap gap-1.5">{s.pills.map((it, i) => <Pill key={i} tone={/^0\b|^nothing\b/i.test(it) ? 'plain' : 'accent'}>{cleanStat(it)}</Pill>)}</div>}
       {s.items.length > 0 && (s.ordered ? (
         <ol className="mt-2 space-y-2">
           {s.items.map((it, i) => (
-            <li key={i} className="flex gap-3 text-[15px] leading-relaxed text-fg-2">
+            <li key={i} className="flex gap-3 text-[15px] leading-relaxed text-fg">
               <span className="tabular mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ink text-xs font-bold text-ink-fg">{i + 1}</span>
               <span className="min-w-0"><Inline text={it} /></span>
             </li>
@@ -455,14 +455,14 @@ const cleanStat = (x: string) => x.replace(/\*+/g, '');
 function BriefItem({ text, big }: { text: string; big?: boolean }) {
   const size = big ? 'text-[15px]' : 'text-sm';
   const a = BRIEF_AGENT.exec(text);
-  if (a) return <li className={cx('flex items-start gap-2.5 leading-relaxed text-fg-2', size)}><Avatar name={a[1]} size="xs" className="mt-0.5" /><span className="min-w-0"><span className="font-semibold text-fg">{a[1]}</span> <Inline text={a[2]} /></span></li>;
+  if (a) return <li className={cx('flex items-start gap-2.5 leading-relaxed text-fg', size)}><Avatar name={a[1]} size="xs" className="mt-0.5" /><span className="min-w-0"><span className="font-semibold text-fg">{a[1]}</span> <Inline text={a[2]} /></span></li>;
   for (const [re, tone] of BRIEF_TAGS) {
     if (!re.test(text)) continue;
     const rest = text.replace(re, '');
     const m = /^([^:]{2,40}):\s*(.*)$/.exec(rest);
-    return <li className={cx('flex items-start gap-2.5 leading-relaxed text-fg-2', size)}><span className="shrink-0 pt-0.5"><Pill tone={tone}>{m ? m[1] : rest}</Pill></span>{m && <span className="min-w-0 pt-0.5"><Inline text={m[2]} /></span>}</li>;
+    return <li className={cx('flex items-start gap-2.5 leading-relaxed text-fg', size)}><span className="shrink-0 pt-0.5"><Pill tone={tone}>{m ? m[1] : rest}</Pill></span>{m && <span className="min-w-0 pt-0.5"><Inline text={m[2]} /></span>}</li>;
   }
-  return <li className={cx('flex gap-2 leading-relaxed text-fg-2', size)}><span aria-hidden="true" className="mt-[0.6em] h-1 w-1 shrink-0 rounded-full bg-faint" /><span className="min-w-0"><Inline text={text} /></span></li>;
+  return <li className={cx('flex gap-2 leading-relaxed text-fg', size)}><span aria-hidden="true" className="mt-[0.6em] h-1 w-1 shrink-0 rounded-full bg-faint" /><span className="min-w-0"><Inline text={text} /></span></li>;
 }
 
 // ---------- Team check: what each agent did in the last 24 h ----------
