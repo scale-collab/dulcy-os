@@ -719,4 +719,6 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: A video is complete once YouTube and every post are scheduled (checked every 15 minutes); Reddit drafts for Alex's ChatGPT don't block it. Why: Alex wants old videos off the Content list so he can focus on new ones.
 - 2026-12-11: Riley's systems check now runs daily at 8:47 AM ET (it had no schedule, so the daily Make sweep never ran and the Booked Meeting scenario sat off unseen). Why: Alex found [1.0 PRECALL] Booked Meeting down before Riley did.
 - 2026-12-11: Every internal time (agents, reports, cards, Slack, chat) is Eastern, labelled ET, converted correctly from UTC; only prospect-facing times use the prospect's zone. Why: Alex, after a wrong UTC→ET conversion.
+- 2026-12-11: Dashes: only em dashes (the long AI dash) are banned; regular hyphens are allowed but avoided. Why: Alex said dictation dropped "em"; he meant the long dash.
+- 2026-12-11: Stories v4: a call to action only on Saturday, as the SOP says; no ask on other days besides frame 1's poll. Why: Alex: "Follow the SOP."
 - 2026-12-11: Campaign plans get list sources: DiscoLike (default), past leads in EmailBison, later client sheets/CSV; every source goes through the same pipeline checks, never a silent DiscoLike fallback. Why: Twenty West revive plan ran DiscoLike twice despite the brief.

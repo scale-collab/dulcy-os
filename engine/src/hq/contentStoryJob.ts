@@ -61,20 +61,16 @@ export const DAY_TYPES: Readonly<Record<number, { type: string; how: string }>> 
   0: { type: 'Educational + talking head', how: 'Teach one clear idea. Frame 2 is a short line Alexander says to camera (role Personal / BTS, starts with "Talking head:").' },
 };
 /**
- * The call to action of each day (Alex 2026-12-11: "every single call to action is exactly the same... Reply to get a
- * guide... keep everything so simple"). A different ask each day of the week; the guide (when the video has one) on
- * Tue and Sun only, with its own keyword, never "GUIDE". Keyed by weekday (0 = Sunday). Pure.
+ * The call to action of each day, as the SOP says ("When and what type of story sequences to post": only Saturday is
+ * "Credibility + CTA"; Alex 2026-12-11: "Follow the SOP"). Saturday asks for one thing: the video's free guide in plain
+ * words with its own keyword (never "GUIDE"), or Dulcy's offer (DM CALLS) when there is no guide. Every other day has no
+ * call to action: frame 1's poll is the only ask. Keyed by weekday (0 = Sunday). Pure.
  */
-export function dayCta(date: string, o: { title: string; guide: string }): { kind: 'dm' | 'guide' | 'question' | 'video' | 'service'; text: string } {
+export function dayCta(date: string, o: { title: string; guide: string }): { kind: 'none' | 'guide' | 'service'; text: string } {
   const day = new Date(`${date}T12:00:00Z`).getUTCDay();
-  const guide = { kind: 'guide' as const, text: `Offer the free guide "${o.guide}" in plain words, like you would say it to a friend. Good: "I made a checklist for your next cold email campaign. Want it? Reply CHECKLIST." Bad: "I made a free one-page 'Pre-Launch Checklist Before Any Cold Email Campaign' with these checks." Pick ONE simple keyword that fits the guide (like CHECKLIST, MATH or STEPS), never GUIDE, and return it as "keyword".` };
-  const question = { kind: 'question' as const, text: 'Ask them to reply with their own answer or question, and say you answer every one. Example: "What\'s the hardest part of this for you? Reply and I\'ll answer."' };
-  if (day === 1) return { kind: 'dm', text: 'Invite a DM about their business. Example: "DM me what you sell. I\'ll tell you how I\'d get you more calls."' };
-  if (day === 2) return o.guide ? guide : question;
-  if (day === 3) return question;
-  if (day === 4) return { kind: 'video', text: `Point to the full video "${o.title}" on his YouTube. Example: "Full video on my YouTube. Link in bio."` };
-  if (day === 6) return { kind: 'service', text: 'Dulcy\'s real offer in one simple line: we set up and run cold email that books sales calls for you. Example: "Want us to do this for you? DM me CALLS." No price, guarantee or result that is not in the source.' };
-  return o.guide ? guide : question;
+  if (day !== 6) return { kind: 'none', text: 'None today (the SOP has a call to action only on Saturday). The last frame ends on the point itself: the result, the lesson or the takeaway. Do not ask for a DM, a reply, a click or a follow.' };
+  if (o.guide) return { kind: 'guide', text: `Offer the free guide "${o.guide}" in plain words, like you would say it to a friend. Good: "I made a checklist for your next cold email campaign. Want it? Reply CHECKLIST." Bad: "I made a free one-page 'Pre-Launch Checklist Before Any Cold Email Campaign' with these checks." Pick ONE simple keyword that fits the guide (like CHECKLIST, MATH or STEPS), never GUIDE, and return it as "keyword".` };
+  return { kind: 'service', text: 'Dulcy\'s real offer in one simple line: we set up and run cold email that books sales calls for you. Example: "Want us to do this for you? DM me CALLS." No price, guarantee or result that is not in the source.' };
 }
 /** The day type of a story date (YYYY-MM-DD). Pure. */
 export const dayType = (date: string) => DAY_TYPES[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? DAY_TYPES[3];
@@ -96,10 +92,10 @@ export function storyPrompt(o: { count: number; mode: string; framework: string;
     'FRAME 1 opens a conversation (the SOP: the first story gets the most views). Usually a poll question with two short answers people reply with ("Quick poll: do you write your own cold emails? Reply YES or NO"), or a real question ("If you\'re struggling with cold email right now, what\'s the #1 thing?"), or an invite to DM questions about the topic. Never silly. Role "Hook / Poll", interactive element "Question".',
     'Follow these rules: at most 25 words a frame, 1 or 2 short sentences (at most 3 short "•" lines); simple words a 10 year old understands, said the way Alexander talks to a friend; no long titles in quotes; no AI-sounding hype; do not hard sell unless mode is Promotional.',
     'NO DASHES, EVER (Alex): never write a long dash, a short dash or " - " between words, and never start a line with "-". Use a full stop or a comma.',
-    'Frame 1\'s "cta" is how to answer the question. The middle frames\' "cta" is empty. Only the last frame carries the call to action below; every day of the week asks for something different.',
+    cta.kind === 'none' ? 'Frame 1\'s "cta" is how to answer the question. Every other frame\'s "cta" is empty: no call to action today.' : 'Frame 1\'s "cta" is how to answer the question. The middle frames\' "cta" is empty. Only the last frame carries the call to action below.',
     'TRUTH RULE: use only facts, numbers, results, examples and stories that are in the source material below. Never invent a number, percentage, result, client, timeframe, price, guarantee or offer (no "$0", "pay nothing", "17 meetings" unless the source says it). If the source has no number for a point, make the point without a number.',
     `TODAY'S CALL TO ACTION (last frame): ${cta.text}`,
-    `Never offer anything that does not exist: no template, audit, call or freebie except ${cta.kind === 'guide' ? 'that guide' : `what today's call to action says${o.asset ? ` (the video: ${o.asset})` : ''}`}.`,
+    cta.kind === 'none' ? 'Offer nothing: no template, audit, call, guide or freebie.' : `Never offer anything that does not exist: no template, audit, call or freebie except ${cta.kind === 'guide' ? 'that guide' : 'what today\'s call to action says'}.`,
     `Output shape: {"sequenceTitle":"a short topic name",${cta.kind === 'guide' ? '"keyword":"ONEWORD",' : ''}"frames":[{"frameNumber":1,"role":"Hook / Poll","copy":"...","interactiveElement":"Question","cta":"..."}]}`,
     'Allowed roles: Hook / Poll, Context, Proof, Value, Process, Identity, CTA, Personal / BTS. Allowed interactive elements: None, Question, DM Prompt (written in the copy as text: stickers like polls, quizzes and links cannot be added).',
     ...(o.fix?.length ? [`Your last draft used numbers that are not in the source: ${o.fix.join(', ')}. Write it again without them.`] : []),
@@ -435,11 +431,11 @@ export const contentStoryStage: Stage = async (ctx) => {
     let bad = madeUpNumbers(plan.frames, source);
     if (bad.length) { plan = await write('plan-fix', bad); bad = madeUpNumbers(plan.frames, source); }
     if (bad.length) throw new PermanentError(`The writer used numbers that are not in the video (${bad.join(', ')}), twice. Press Write again, or add a brief.`);
-    // What the last frame asks for, so whoever answers the DMs knows what to send (Alex 2026-12-11: a different ask each day).
+    // What the last frame asks for, so whoever answers the DMs knows what to send (Alex 2026-12-11: Saturday only, as the SOP says).
     const cta = dayCta(date, { title, guide: guideName });
-    const guideFail = /^CTA offers the video: /.test(assetNote) ? `${assetNote.replace(/^CTA offers the video: /, 'No guide: ')} ` : '';
+    const guideFail = cta.kind !== 'none' && /^CTA offers the video: /.test(assetNote) ? `${assetNote.replace(/^CTA offers the video: /, 'No guide: ')} ` : '';
     if (cta.kind === 'guide') assetNote = `Guide: "${guideName}" ${assetUrl} (reply ${plan.keyword || 'the word in the last frame'} → send this link).`;
-    else assetNote = cta.kind === 'dm' ? 'Ask: DM about their business.' : cta.kind === 'question' ? 'Ask: reply with a question.' : cta.kind === 'video' ? 'Ask: watch the full video (link in bio).' : 'Ask: DM CALLS for Dulcy to do it for them.';
+    else assetNote = cta.kind === 'service' ? 'Ask: DM CALLS for Dulcy to do it for them.' : 'Ask: none today (SOP: a call to action only on Saturday).';
     assetNote = guideFail + assetNote;
     // The photo library: loose photos and every folder's (two levels), all pages.
     const items: FrameItem[] = [];
@@ -522,7 +518,7 @@ export const contentStoryStage: Stage = async (ctx) => {
         }
       } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v3 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v4 (${dayType(date).type} day; numbers checked against the video). Topic: "${plan.sequenceTitle.replace(/"/g, "'")}". ${assetNote} Photos: checked by Sienna, none used within ${windowDays} days, no look-alikes. ${LAYOUT_NOTE} Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {

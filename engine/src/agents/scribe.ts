@@ -97,7 +97,7 @@ const BANNED: [RegExp, string][] = [
   [/https?:\/\/|www\.|\.com\b|\.io\b/i, 'a link (no links in cold copy)'],
   [/;/, 'a semicolon'],
   // Alex 2026-12-11: no dashes ever, not even " - ". Use a comma or a full stop.
-  [/—|–|\S[ \t]+-[ \t]+\S/, 'a dash (use a comma or a full stop; no dashes ever)'],
+  [/—|–/, 'a long dash (use a comma or a full stop; Alex: no long dashes ever)'],
   [/(?:this isn|it's not|it is not) just/i, '"this isn\'t just" / "it\'s not just"'],
   [/\b(?:i am|i'm|just) following up\b|\bfollowing up on\b/i, '"following up"'],
   [/\bjust checking in\b|\bcircling back\b|\bbumping this\b/i, 'a canned follow-up phrase'],
