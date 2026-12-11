@@ -2,6 +2,9 @@
 
 Source: 16 screenshots of his coaches' stories that Alex sent (Nik Setting, plus Maxx Hagan, maxxinhouse and Sol Hyde from the same group), then 16 more the same day (mostly Nik Setting: a month recap, proof stacks, client wins), then a third batch (7 new, 9 repeats). Alex: "I want Sienna to understand the format, layout, speaking style... combine his speaking style with mine to create whatever is in the middle of the two." The SOP is Nik's system, so it wins on days and CTAs ("this is his system, not mine").
 
+## Form only (Alex 2026-12-11, read this first)
+The coaches sell sales coaching. Alex does not. Take only the **form**: where words sit, line breaks, rhythm, how a line is said. **Never copy what they say**: their topics, lessons, claims, phrases, offers, money or lifestyle. Every quote below is there to show a shape, not words to reuse. What a story says comes only from Alex's own material: Dulcy, cold email that books sales calls for B2B service businesses, and the AI agents he builds.
+
 ## Format
 - **One story over the whole sequence.** It reads like a short diary told across 4 to 9 frames: set the scene, what is happening, the proof, the lesson. Frames hand off with "..." ("after spending 2 months in Dubai..." then the next frame carries on).
 - **One sentence per line, an empty line between lines.** 2 to 6 short lines a frame. Sometimes a stacked list: "Good food / Good people / Good talks / All because...".
