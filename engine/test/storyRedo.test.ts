@@ -18,7 +18,7 @@ test('story catch-up: old-writer drafts are written again, oldest date first, 3 
       [rec('B')]: seq('B', '2026-12-14', 'Needs Review'),
       [rec('C')]: seq('C', '2026-12-16', 'Needs Changes'),
       [rec('D')]: seq('D', '2026-12-17', 'Needs Review'),
-      [rec('NEW')]: seq('NEW', '2026-12-14', 'Needs Review', 'Written v3 (Credibility day; numbers checked against the video).'),
+      [rec('NEW')]: seq('NEW', '2026-12-14', 'Needs Review', 'Written v4 (Credibility day; numbers checked against the video).'),
       [rec('APP')]: seq('APP', '2026-12-14', 'Approved', OLD, { [SQ.approve]: true }),
       [rec('PAST')]: seq('PAST', '2026-12-01', 'Needs Review'),
       [rec('T')]: seq('TEST - Cold email follow-up story', '2026-12-20', 'Needs Review'),
@@ -47,13 +47,13 @@ test('story catch-up: old-writer drafts are written again, oldest date first, 3 
   assert.equal(await redoOldStories(deps), 1);
   assert.equal(started.at(-1)![1], rec('D'));
   // The new writer finishes: its notes mark them done, so nothing is left.
-  for (const id of ['A', 'B', 'C', 'D']) Object.assign(tables[STORY_SEQ][rec(id)], { [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v3 (Credibility day; numbers checked against the video).' });
+  for (const id of ['A', 'B', 'C', 'D']) Object.assign(tables[STORY_SEQ][rec(id)], { [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v4 (Credibility day; numbers checked against the video).' });
   assert.equal(await redoOldStories(deps), 0);
   assert.equal(started.length, 4);
 });
 
 test('story catch-up: v2 sequences not posted yet get their words placed again once (layout v3, Alex 2026-12-11)', async () => {
-  const V2 = 'Written v3 (Mix day). Finished images: 5 of 5.';
+  const V2 = 'Written v4 (Mix day). Finished images: 5 of 5.';
   const rows: Record<string, Record<string, unknown>> = {
     [rec('A')]: seq('A', '2026-12-15', 'Needs Review', V2),
     [rec('B')]: seq('B', '2026-12-14', 'Approved', V2),
