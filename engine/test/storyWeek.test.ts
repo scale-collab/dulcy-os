@@ -56,7 +56,7 @@ function fakeAt(tables: Record<string, Record<string, Record<string, unknown>>>)
 
 test('weekly stories: Friday plans the missing days once, posts ONE card when written, ✅ approves all, notes rewrite only the named day', { skip }, async () => {
   const tables: Record<string, Record<string, Record<string, unknown>>> = {
-    [STORY_SEQ]: { recHAVE0000000001: { [SQ.name]: 'Mon', [SQ.date]: '2026-12-14', [SQ.channel]: STORY_CHANNEL, [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v8 (Credibility day). Topic: "Old".', [SQ.parent]: ['recVIDA0000000001'] } },
+    [STORY_SEQ]: { recHAVE0000000001: { [SQ.name]: 'Mon', [SQ.date]: '2026-12-14', [SQ.channel]: STORY_CHANNEL, [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v9 (Credibility day). Topic: "Old".', [SQ.parent]: ['recVIDA0000000001'] } },
     [CONTENT]: {
       recVIDA0000000001: { [CF.title]: 'Video A', [CF.channel]: STORY_CHANNEL, [XF.publishDate]: '2026-12-01', [CF.transcript]: 'words', [CF_STORIES]: [] },
       recVIDB0000000001: { [CF.title]: 'Video B', [CF.channel]: STORY_CHANNEL, [XF.publishDate]: '2026-12-08', [CF.transcript]: 'words', [CF_STORIES]: [] },
@@ -81,7 +81,7 @@ test('weekly stories: Friday plans the missing days once, posts ONE card when wr
   for (let i = 1; i < order.length; i++) assert.notEqual(order[i], order[i - 1], 'no video two days running');
   assert.equal(Object.keys(tables[DECISIONS]).length, 0, 'no card while being written');
   // Written: one card for the week.
-  for (const [id, f] of made) Object.assign(f, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v8 (x day). Topic: "T ${id.slice(-2)}".`, [SQ.frameLinks]: ['recFRAME000000001'] });
+  for (const [id, f] of made) Object.assign(f, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written v9 (x day). Topic: "T ${id.slice(-2)}".`, [SQ.frameLinks]: ['recFRAME000000001'] });
   tables[STORY_SEQ].recHAVE0000000001[SQ.frameLinks] = ['recFRAME000000002'];
   tables[STORY_FRAMES].recFRAME000000001 = { [FR.status]: 'Draft' }; tables[STORY_FRAMES].recFRAME000000002 = { [FR.status]: 'Draft' };
   await storyWeekPass(d);
@@ -102,7 +102,7 @@ test('weekly stories: Friday plans the missing days once, posts ONE card when wr
   assert.match(String(tables[STORY_SEQ][sun][SQ.brief]), /apply what is about Sunday.*hiring a VA/);
   await assert.rejects(approveWeek(d, input, 'Alex'), /Not ready, nothing approved: Sunday is Generating/);
   // Back: the card updates in place; then ✅ approves every day.
-  Object.assign(tables[STORY_SEQ][sun], { [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v8 (x). Topic: "Hiring a VA".', [SQ.frameLinks]: ['recFRAME000000001'] });
+  Object.assign(tables[STORY_SEQ][sun], { [SQ.status]: 'Needs Review', [SQ.notes]: 'Written v9 (x). Topic: "Hiring a VA".', [SQ.frameLinks]: ['recFRAME000000001'] });
   await storyWeekPass(d);
   assert.match(String(tables[DECISIONS][cardId][DF.fix]), /Sun, Dec 20 · Educational \+ talking head: Hiring a VA/);
   const msg = await approveWeek(d, input, 'Alex');

@@ -1207,3 +1207,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-11: Sienna's weekly ideas: 2 spares per channel (Alex)
 - **Rule:** each channel gets the videos it needs plus 2 spare ideas: Main 4 (2 videos), Raw 6 (4 videos).
 - **Why:** Alex 2026-12-11: Raw had 5 ideas, he rejected 2 and was 1 video short. "give like 4 ideas for the main channel and maybe like 6 ideas for the raw channel at least."
+
+### 2026-12-11: Story frames: no writer notes, no "Quick question", ask once, never the same story twice, never words over faces (Alex)
+- **Rule:** Only the words people see go in a frame: no labels or notes like "Talking head:". Frame 1 starts straight with the question, never "Quick question" or "Quick poll", and is worded unlike the other days. The ask ("Reply YES or NO") shows once. Each of a video's stories uses a different part of the video, so no story or example is told on two days. Words never cover a face: if every spot on the photo touches one, the photo is made smaller and the words go in the blurred space beside it, then the words get smaller.
+- **Why:** Alex on the Dec 14 to 23 drafts: "obvious", "I don't need writer notes nor do they go in", "I told you this before shouldn't ever be over faces", "terrible fix it" (same opener on all 9 days; the same "four emails" story on Dec 17 and 22).
