@@ -125,7 +125,21 @@ export function createAirtableClient(o: AirtableOptions) {
     /** One record, only the named fields (a list call by RECORD_ID, so no other field is read). */
     async get(tableId: string, recordId: string, fieldIds: string[]): Promise<AirtableRecord | null> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) return null;
-      const s = await pg(tableId); if (s) return s.get(tableId, recordId, fieldIds);
+      const s = await pg(tableId);
+      if (s && s.bridged(tableId)) {
+        // Bridged (step 3): one row by ID is read live from Airtable, so the send-safety checks ("did the prospect write
+        // again?", "did someone already answer?") are never up to 30 s old; the whole row refreshes the Postgres copy.
+        let r: any;
+        try { r = await call('GET', `/${tableId}/${recordId}?returnFieldsByFieldId=true`); } catch (e) {
+          if (/HTTP 404/.test(String((e as Error).message))) { await s.dropBridged(tableId, recordId); return null; }
+          throw e;
+        }
+        await s.putBridged(tableId, [r]);
+        const all = stripBisonKey(r?.fields ?? {});
+        const fields = fieldIds.length ? Object.fromEntries(fieldIds.filter((k) => k in all).map((k) => [k, all[k]])) : all;
+        return { id: String(r.id), fields, ...(r.createdTime ? { createdTime: String(r.createdTime) } : {}) };
+      }
+      if (s) return s.get(tableId, recordId, fieldIds);
       return (await this.list(tableId, `RECORD_ID()='${recordId}'`, fieldIds, 1))[0] ?? null;
     },
     /**

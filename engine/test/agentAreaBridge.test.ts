@@ -123,6 +123,26 @@ test('bridged writes go to Airtable; Airtable\'s answer (ID, computed fields) is
   assert.equal(calls.length, before);
 });
 
+test('bridged get by ID is live from Airtable (send-safety checks never stale) and refreshes the Postgres row', { skip }, async () => {
+  const store = new AreaStore(db); setAgentArea(store);
+  await db.query(`INSERT INTO agent_area_tables (table_id, state, moved_at) VALUES ($1,'postgres',now())`, [E.id]);
+  await store.putCopied(E.id, { id: rec(5), fields: { [F.status]: 'Interested', [F.latest]: 'old', [F.lmt]: '2026-12-11T10:00:00.000Z' } }, 'bridge', true);
+  const urls: string[] = [];
+  const fetchImpl = (async (u: string | URL) => {
+    urls.push(String(u));
+    if (String(u).includes(rec(6))) return new Response('{"error":"NOT_FOUND"}', { status: 404 });
+    return new Response(JSON.stringify({ id: rec(5), createdTime: '2026-12-01T00:00:00.000Z', fields: { [F.status]: 'Interested', [F.latest]: 'new reply', [F.lmt]: new Date().toISOString() } }), { status: 200 });
+  }) as typeof fetch;
+  const at = createAirtableClient({ apiKey: 'k', baseId: 'appTEST', baseUrl: 'http://fake', fetchImpl });
+  const r = await at.get(E.id, rec(5), [F.latest]);
+  assert.deepEqual(r?.fields, { [F.latest]: 'new reply' });
+  assert.match(urls[0], /returnFieldsByFieldId=true/);
+  assert.equal((await pgRow(rec(5))).fields[F.latest], 'new reply', 'Postgres row refreshed');
+  await store.putCopied(E.id, { id: rec(6), fields: { [F.status]: 'Interested' } }, 'bridge', true);
+  assert.equal(await at.get(E.id, rec(6), [F.status]), null);
+  assert.equal(await pgRow(rec(6)), undefined, 'deleted in Airtable: dropped here');
+});
+
 test('bridge pull: outside changes come in, newest wins, an older copy never overwrites a newer one', { skip }, async () => {
   const at = new FakeAt(E);
   const store = new AreaStore(db);
