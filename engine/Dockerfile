@@ -2,7 +2,7 @@
 # so the image also holds Dulcy HQ's web app (hq/web), served by the engine at /hq and on HQ_HOST.
 
 # 1. HQ web app → static files.
-FROM node:22-slim AS web
+FROM node:25-slim AS web
 WORKDIR /web
 COPY hq/web/package.json hq/web/package-lock.json ./
 RUN npm ci
@@ -10,7 +10,7 @@ COPY hq/web/ ./
 RUN npm run build
 
 # 2. Engine.
-FROM node:22-slim AS build
+FROM node:25-slim AS build
 WORKDIR /app
 COPY engine/package.json engine/package-lock.json engine/tsconfig.json ./
 RUN npm ci
@@ -18,7 +18,7 @@ COPY engine/src ./src
 COPY engine/test ./test
 RUN npm run build
 
-FROM node:22-slim
+FROM node:25-slim
 WORKDIR /app
 ENV NODE_ENV=production
 ENV HQ_WEB_DIR=/app/hq-web
