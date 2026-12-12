@@ -382,6 +382,37 @@ function one(n: Node, table: AreaTable, now: Date, params: unknown[], st: { exac
     if (parts.some((x) => x === null)) { params.length = save; return null; }
     return `(${parts.join(n.fn === 'AND' ? ' AND ' : ' OR ')})`;
   }
+  // The history writer's anchor read (n8n DulcyCanonicalHistoryAdmissionV2, 2026-12-12): LEFT({f},N)="text" and
+  // FIND("text",{f}&"")>0 are checked in SQL, so 17k Reply Agent Events are not read into the engine for every send.
+  const textOf = (x: Node): string | null => {
+    const fx = x.k === 'field' ? x : x.k === 'bin' && x.op === '&' && x.a.k === 'field' && x.b.k === 'str' && x.b.v === '' ? x.a : null;
+    const f = fx ? areaField(table, fx.name) : undefined;
+    return f && texty(f) ? `coalesce((fields->>'${safeId(f.id)}'),'')` : null;
+  };
+  if (n.k === 'bin' && n.op === '=' && n.a.k === 'call' && n.a.fn === 'LEFT' && n.a.args.length === 2 && n.a.args[1].k === 'num' && n.b.k === 'str') {
+    const col = textOf(n.a.args[0]);
+    if (col && n.a.args[1].v >= 0) return `left(${col}, ${Math.floor(n.a.args[1].v)}) = ${p(n.b.v)}`;
+    return null;
+  }
+  // Manual Emails Sent's contact search (2026-12-12): ({f}&'')='text' and LOWER(TRIM({f}))='text' in SQL too.
+  if (n.k === 'bin' && n.op === '=' && n.a.k === 'bin' && n.a.op === '&' && n.a.a.k === 'field' && n.a.b.k === 'str' && n.a.b.v === '' && n.b.k === 'str') {
+    const f = areaField(table, n.a.a.name);
+    if (f && texty(f)) return `coalesce((fields->>'${safeId(f.id)}'),'') = ${p(n.b.v)}`;
+    // A whole number reads the same as text in Postgres and in the formula (123 → "123").
+    if (f && f.type === 'number' && /^-?[1-9]\d{0,14}$|^0$/.test(n.b.v)) return `(fields->>'${safeId(f.id)}') = ${p(n.b.v)}`;
+    return null;
+  }
+  if (n.k === 'bin' && n.op === '=' && n.a.k === 'call' && n.a.fn === 'LOWER' && n.a.args.length === 1 && n.a.args[0].k === 'call' && n.a.args[0].fn === 'TRIM' && n.a.args[0].args.length === 1 && n.b.k === 'str' && /^[\x01-\x7f]+$/.test(n.b.v)) {
+    const col = textOf(n.a.args[0].args[0]);
+    // A wider net (contains, any non-ASCII value kept); evaluate() then checks each row exactly.
+    if (col) { st.exact = false; return `(strpos(lower(${col}), ${p(n.b.v.toLowerCase())}) > 0 OR ${col} ~ '[^\\x01-\\x7f]')`; }
+    return null;
+  }
+  if (n.k === 'bin' && n.op === '>' && n.a.k === 'call' && n.a.fn === 'FIND' && n.a.args.length === 2 && n.a.args[0].k === 'str' && n.b.k === 'num' && n.b.v === 0) {
+    const col = textOf(n.a.args[1]);
+    if (col) return n.a.args[0].v === '' ? 'FALSE' : `strpos(${col}, ${p(n.a.args[0].v)}) > 0`;
+    return null;
+  }
   if (n.k === 'bin' && (n.op === '=' || n.op === '!=')) {
     const [fNode, lit] = n.a.k === 'field' && n.b.k === 'str' ? [n.a, n.b] : n.b.k === 'field' && n.a.k === 'str' ? [n.b, n.a] : [null, null];
     if (fNode && lit) {
