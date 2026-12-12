@@ -195,7 +195,10 @@ export function scaledQuota(quota: Record<string, number>, count: number): Recor
 /** Ideas per channel: the videos it needs that week plus 2 spares (Alex 2026-12-11: "give like 4 ideas for the main
  *  channel and maybe like 6 ideas for the raw channel at least... if I had 5 ideas and I didn't like 2 of them, I'm gonna
  *  be short-handed"; main 4, Raw 6; was plus 1). */
-export const ideaQuota = (perWeek: number) => perWeek + 2;
+export const IDEA_FLOOR: Record<string, number> = { 'Alex Woung': 4, 'Alex Woung Raw': 6 };
+/** At least 4 main and 6 Raw ideas every week, whatever the video count (Alex 2026-12-12: "in the future it should be at
+ *  least 4 main and 6 raw"). */
+export const ideaQuota = (perWeek: number, channel?: string) => Math.max(perWeek + 2, (channel && IDEA_FLOOR[channel]) || 0);
 
 /** A prospect's reply with no name, company, email, phone, link or signature (content examples are shown on screen). */
 export function anonymizeReply(text: string, name = '', company = ''): string {
@@ -286,7 +289,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const channels = settings.map((r) => ({ name: v(r.fields['Channel']), perWeek: Number(v(r.fields['Videos Per Week'])) || 0 }))
     .filter((c) => c.name === 'Alex Woung' || c.name === 'Alex Woung Raw');
   if (!channels.length) channels.push({ name: 'Alex Woung', perWeek: 2 });
-  const quota = scaledQuota(Object.fromEntries(channels.map((c) => [c.name, ideaQuota(c.perWeek || 1)])), Number(ctx.job.input.count) || 0);
+  const quota = scaledQuota(Object.fromEntries(channels.map((c) => [c.name, ideaQuota(c.perWeek || 1, c.name)])), Number(ctx.job.input.count) || 0);
   const want = Object.values(quota).reduce((a, b) => a + b, 0);
   const dulcy = await dulcyReplies(at);
   // Agency Ignition (Alex's Discord): what members asked this week.

@@ -905,7 +905,7 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
     const proposedRows = mine.filter((v) => generated(v) && v.created && inRange(etYmd(Date.parse(v.created)), week.start, week.end));
     const approved = mine.filter((v) => !ideaIsArchived(v.decision) && !needsApproval(v) && inRange(v.recordingDate, week.start, week.end));
     return {
-      channel: ch, key: CHANNEL_KEY[ch], label: CHANNEL_LABEL[ch], target: targets[ch], ideaTarget: ideaQuota(targets[ch]),
+      channel: ch, key: CHANNEL_KEY[ch], label: CHANNEL_LABEL[ch], target: targets[ch], ideaTarget: ideaQuota(targets[ch], ch),
       proposed: proposedRows.length, bySienna: proposedRows.filter((v) => v.ideaKey.startsWith('sienna:')).length,
       approved: approved.length,
       recorded: approved.filter((v) => RECORDED_ON.has(v.stage) || !!v.finalAssetUrl || !!v.youtubeUrl).length,
