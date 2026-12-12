@@ -28,7 +28,12 @@ The rules (in force, `editing-brief.md` and RULES.md 2026-12-07):
 - **Captions: none** burned in (YouTube captions only).
 - **Look:** clean, no stock B-roll, no shakes, flashes or glitch transitions, no "massive text" opener, no music, no sound effects.
 - **Opening:** says who he is and what you'll get in under 30 s. **Ending:** stop on his last useful sentence; no QR or end card, no music tail.
-- **Pace (cuts per minute), number of pop-ups per minute, graphic look (font, colours):** UNKNOWN until AI Producer reads the reference; write the numbers here the first time.
+- **Reference measured (2026-12-12, OQEaW7qqcy0, 27:54, scene detection + 24 stills):**
+  - Pace: about 48 big picture changes in 28 min (about 1.7 a minute: speaker ↔ screen card ↔ full-screen title). Jump cuts inside one shot not counted.
+  - Graphic look: deep violet gradient ground (bright #3500C1 in two opposite corners, dark #0B0030 / #090025 between), white extra-bold geometric sans (Poppins-like), one idea per graphic.
+  - Kinds used: full-screen title card (white bold words on the violet ground); white pill label with violet caps ("REASON 1"); screen share as a white rounded card on the violet ground with Alex in a rounded picture-in-picture card on the right; stat split (violet panel with a big number, Alex beside it); Dulcy / Agency Ignition logo cards.
+  - No captions, no stock B-roll, no shakes or flashes seen. Music: UNKNOWN (audio not checked).
+  - First used for "I Built an AI Team to Plan My YouTube Content" (AI Producer project C1NHSSHB5XYS): 33 pop-ups in that look over a 22:25 cut.
 
 ## Thumbnails (Alex 2026-12-09: "they should be closer to what i had before")
 Reference: his own past Main thumbnails, Frame.io Style References `MAIN-PAST-THUMBNAILS.jpg` (12 of them: "Cold Email Secret 2026", "How to Sell Anything", "Is Clay.com still worth it?", "Old way / New way", "$12,675/Month", "5 Clients /Day", "My Biggest Scaling Mistakes", "The Perfect Cold Email", "Best Email Verification Tools", "Fix Your Email Deliverability", Spintax inbox/spam).
