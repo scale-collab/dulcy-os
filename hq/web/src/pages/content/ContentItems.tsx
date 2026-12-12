@@ -220,6 +220,9 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
   const ap = detail?.autopilot;
   const auto = !!ap?.on && !!next && POST_RECORD.includes(next.key) && !/started by hand|autopilot is off/i.test(ap.next);
   const yourTurn = !!ap?.you && (ap.you.video || ap.you.thumbnail);
+  // Alex 2026-12-12: "the upload button should be up top right for the important steps": while the recording is not in
+  // yet, the Next step box shows its Raw folder link at the top right (it was only under "Do it by hand").
+  const uploadBtn = auto && next?.key === 'record' ? next.buttons.find((b) => b.kind === 'link' && /^https:\/\//.test(b.url ?? '')) : undefined;
   // The video's detail is read live from Airtable (1-2 s): until it is in, a post-recording video shows a placeholder,
   // not the manual buttons that the autopilot layout then replaces.
   const waitingDetail = !detail && !detailError && !r.awaiting && !!next && POST_RECORD.includes(next.key);
@@ -289,9 +292,12 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
           <div className="mt-2 space-y-2" aria-busy="true"><Skeleton className="h-6 w-2/3 rounded-lg" /><Skeleton className="h-4 w-full rounded-lg" /><Skeleton className="h-11 w-40 rounded-xl" /></div>
         ) : auto && ap ? (
           <>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <h3 id={`next-${r.id}`} className="text-lg font-bold leading-snug text-fg">{yourTurn ? turnTitle : 'Sienna is on it'}</h3>
-              <Pill tone="good">Sienna's autopilot</Pill>
+            <div className="mt-1 flex flex-wrap items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <h3 id={`next-${r.id}`} className="text-lg font-bold leading-snug text-fg">{yourTurn ? turnTitle : uploadBtn ? 'Upload the recording' : 'Sienna is on it'}</h3>
+                <Pill tone="good">Sienna's autopilot</Pill>
+              </div>
+              {uploadBtn && <a href={uploadBtn.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-ink px-4 text-[15px] font-semibold text-ink-fg hover:bg-ink-hover"><Icon name="external" size={16} />Upload to the Raw folder</a>}
             </div>
             <p className="mt-1 break-words text-[15px] leading-relaxed text-fg-2">{yourTurn ? apText : ap.next}</p>
             {next?.key === 'edit' && detail?.editor && <EditorBar t={detail.editor} />}
