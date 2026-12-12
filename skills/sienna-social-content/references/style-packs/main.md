@@ -28,7 +28,14 @@ The rules (in force, `editing-brief.md` and RULES.md 2026-12-07):
 - **Captions: none** burned in (YouTube captions only).
 - **Look:** clean, no stock B-roll, no shakes, flashes or glitch transitions, no "massive text" opener, no music, no sound effects.
 - **Opening:** says who he is and what you'll get in under 30 s. **Ending:** stop on his last useful sentence; no QR or end card, no music tail.
-- **Pace (cuts per minute), number of pop-ups per minute, graphic look (font, colours):** UNKNOWN until AI Producer reads the reference; write the numbers here the first time.
+- **Reference measured (Sienna, 2026-12-12, from the downloaded reference OQEaW7qqcy0, 27:54; ffmpeg scene changes + stills, not AI Producer's paid reading):**
+  - **Picture changes:** 48 big scene changes in 27:54, about 1.7 a minute (title cards, screen pages, pop-ups). Hard cuts between beats; between jump cuts the speaker framing changes (wide chest-up vs. a tighter shot).
+  - **Pop-up look:** bold white sans-serif headline at the bottom centre over the speaker, a smaller white line under it (e.g. "98 meeting in 30 days", "They can spot templates / and understand that its a cold email"); a soft dark shade behind, no box.
+  - **Title cards:** full frame, deep blue-purple gradient (about #1a0080 to near black), bold white title in the centre ("Why Smart Business Owners Still Struggle With Outbound", "The Real Reasons Cold Emails Fail").
+  - **Screen pages:** the doc as a white rounded card on the blue-purple gradient, his webcam as a rounded card to the right, slowly pushing in.
+  - **Opening:** a handwritten-style name label with an arrow next to his head; small app-logo icons pop in when he names a tool.
+  - **No** captions, music, shakes or flashes seen.
+  - **First AI Producer edit to this pack (Every Cold Email Mistake, 2026-12-12):** 50 pop-ups/graphics in 30:20 (about 1.6 a minute): bottom headline pop-ups, chip lists at the bottom, full-frame purple cards for numbers and comparisons, Inter ExtraBold/SemiBold. Alex fills most of the frame, so side cards cover his face: put lists at the bottom, not on a flank.
 
 ## Thumbnails (Alex 2026-12-09: "they should be closer to what i had before")
 Reference: his own past Main thumbnails, Frame.io Style References `MAIN-PAST-THUMBNAILS.jpg` (12 of them: "Cold Email Secret 2026", "How to Sell Anything", "Is Clay.com still worth it?", "Old way / New way", "$12,675/Month", "5 Clients /Day", "My Biggest Scaling Mistakes", "The Perfect Cold Email", "Best Email Verification Tools", "Fix Your Email Deliverability", Spintax inbox/spam).
