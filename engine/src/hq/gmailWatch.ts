@@ -19,13 +19,20 @@
 //      what fact is missing, meeting time and prep for an invite, and a DRAFT reply as a Send card in the same Gmail
 //      thread. Never invented results, prices or promises. Only Alex's tap sends (chatSend.ts).
 // Bounded: at most 8 new emails a run, 300 classified and 40 drafts a day.
+// Urgent call (Alex 2026-12-11): the same classifier call also says whether the email is a SERIOUS client-negative one
+// (upset, a billing dispute, or wants to leave / cancel / pause). Only when the sender is a CLIENT does Atlas call Alex
+// (urgentQueue.clientNegativeItem, once per email): the sender is matched the way the client portal links people
+// (portalAutoLink.identifyClient: the person's email in Portal Users, Onboarding or Billing Email first, else the
+// company website domain of exactly ONE active client; free mail never matches by domain, Dulcy's own domains never
+// count, two clients or an inactive one never match). Not while Alex replied in that thread in the last 30 minutes.
 import { z } from 'zod';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
+import type { HqAirtable } from './decisions.js';
 import { agentMessageSafe } from './agentMessages.js';
 import { gmailListIds, gmailMailbox, gmailMessage, gmailSendAs, gmailThreadMessages, parseFrom, type GmailMsg } from './gmail.js';
-import { GMAIL_CATEGORIES, claimItem, getWatchState, gmailImportance, markSeen, setWatchState, type GmailCategory } from './watches.js';
-import { ownWords } from './urgentQueue.js';
+import { GMAIL_CATEGORIES, claimItem, getWatchState, gmailImportance, markSeen, midConversation, setWatchState, type GmailCategory } from './watches.js';
+import { CLIENT_NEGATIVE_KINDS, clientNegativeItem, ownWords, queueUrgent, seriousNegative, type ClientNegativeKind } from './urgentQueue.js';
 import { redactText } from './chatEngine.js';
 import { pushText } from './push.js';
 import { readKnowledge } from '../agents/knowledge.js';
@@ -102,12 +109,16 @@ export function whenLabel(ms: number, tz: string, now: number): string {
 
 // ---------- the model (classify, then draft) ----------
 export interface ClassifyIn { from: string; subject: string; text: string; kind: PreKind; hasThreadHistory: boolean }
-export interface ClassifyOut { category: GmailCategory; needsAlex: boolean; why: string }
+export interface ClassifyOut {
+  category: GmailCategory; needsAlex: boolean; why: string;
+  /** Serious client-negative (2026-12-11): none | upset | billing_dispute | leaving, and their words in a few words. */
+  negative?: ClientNegativeKind; negativeSaid?: string;
+}
 export interface DraftIn { from: string; fromName: string; to: string; subject: string; text: string; meeting: string; facts: string; kind: PreKind }
 export interface DraftOut { who: string; said: string[]; needs: string; missing: string[]; reply: string; prep: string[]; meetingTitle: string }
 export interface GmailBrain { classify(x: ClassifyIn): Promise<ClassifyOut>; draft(x: DraftIn): Promise<DraftOut> }
 
-const ClassifySchema = z.object({ category: z.enum(GMAIL_CATEGORIES), needs_alex: z.boolean(), why: z.string() });
+const ClassifySchema = z.object({ category: z.enum(GMAIL_CATEGORIES), needs_alex: z.boolean(), why: z.string(), client_negative: z.enum(CLIENT_NEGATIVE_KINDS), negative_said: z.string() });
 const DraftSchema = z.object({ who: z.string(), said: z.array(z.string()), needs: z.string(), missing: z.array(z.string()), reply: z.string(), prep: z.array(z.string()), meeting_title: z.string() });
 const CLASSIFY = `You sort one email that arrived in the inbox of Alex, who runs Dulcy (an agency that books sales meetings for B2B service businesses with cold email). Pick ONE category:
 - prospect_question: a prospect (someone who might buy Dulcy) asks something or wants to move forward.
@@ -118,7 +129,13 @@ const CLASSIFY = `You sort one email that arrived in the inbox of Alex, who runs
 - fyi: information only, nothing to answer.
 - thanks: thanks, ok, acknowledgement only.
 - not_sales: anything else (vendors pitching Alex, personal mail, notifications, recruiting, spam).
-needs_alex: true only if Alex should answer or act. Be strict: when in doubt it is not important.`;
+needs_alex: true only if Alex should answer or act. Be strict: when in doubt it is not important.
+client_negative (ONE), strict, for a client's email: is it a SERIOUS negative message?
+- billing_dispute: they dispute or question what they were billed or charged (e.g. "you billed me for 5 booked calls, 2 didn't show, can you relook?").
+- leaving: they want to (or threaten to) leave, cancel, pause, stop or not renew.
+- upset: they are clearly upset or unhappy with Dulcy or the results.
+- none: everything else, including routine notes ("today's call no-showed"), scheduling, normal questions and requests, and anyone who is not a client.
+negative_said: when not none, what they said in a few words (e.g. "2 of 5 billed calls didn't show"); else empty.`;
 const DRAFT = `You are Cole, Dulcy's sales closer (Closers.io method), writing for Alex (Dulcy's owner). An important email just came in.
 Return:
 - who: name, role and company if known ("Jane Doe, CEO at BigPxl").
@@ -139,7 +156,7 @@ export function defaultGmailBrain(cfg: Config): GmailBrain | null {
   return {
     async classify(x) {
       const r = await (await claude()).structured(ClassifySchema, [CLASSIFY], '', `Kind (from rules): ${x.kind}\nFrom: ${x.from}\nSubject: ${x.subject}\nEarlier messages in this thread: ${x.hasThreadHistory ? 'yes' : 'no'}\n\n${x.text.slice(0, 2500)}`, 'low');
-      return { category: r.category, needsAlex: !!r.needs_alex, why: String(r.why ?? '').slice(0, 200) };
+      return { category: r.category, needsAlex: !!r.needs_alex, why: String(r.why ?? '').slice(0, 200), negative: r.client_negative, negativeSaid: String(r.negative_said ?? '').trim().slice(0, 200) };
     },
     async draft(x) {
       const r = await (await claude(cfg.lightModel, 'Gmail reply drafts')).structured(DraftSchema, [gmailDraftSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
@@ -184,8 +201,25 @@ export function defaultCloseFacts(cfg: Config): CloseFacts | null {
   };
 }
 
-export interface GmailWatchDeps { reader?: GmailReader | null; brain?: GmailBrain | null; closeFacts?: CloseFacts | null }
-export interface GmailWatchResult { first: boolean; listed: number; fresh: number; skipped: number; quiet: number; messages: number; drafts: number; reasons: string[]; /** The switch-over look: emails checked, and messages posted from it. */ catchUpChecked: number; caughtUp: number }
+/** Is this sender a contact of an active client? {id: the client's Workspace IDs record, name} or null. */
+export type ClientOf = (email: string) => Promise<{ id: string; name: string } | null>;
+/** The client portal's own matching (portalAutoLink.identifyClient), Dulcy's own domains left out. Null without Airtable. */
+export function defaultClientOf(at: Pick<HqAirtable, 'list'> | undefined): ClientOf | null {
+  if (!at) return null;
+  return async (email) => {
+    const { identifyClient, emailDomainOf, STAFF_DOMAINS } = await import('./portalAutoLink.js');
+    if (STAFF_DOMAINS.has(emailDomainOf(email))) return null;
+    const r = await identifyClient(at, email);
+    return r.client;
+  };
+}
+
+export interface GmailWatchDeps {
+  reader?: GmailReader | null; brain?: GmailBrain | null; closeFacts?: CloseFacts | null;
+  /** Client contacts for the urgent client-negative call (defaults from `at`). */
+  clientOf?: ClientOf | null; at?: Pick<HqAirtable, 'list'>;
+}
+export interface GmailWatchResult { first: boolean; listed: number; fresh: number; skipped: number; quiet: number; messages: number; drafts: number; reasons: string[]; /** The switch-over look: emails checked, and messages posted from it. */ catchUpChecked: number; caughtUp: number; /** Atlas's urgent client-negative calls queued. */ urgent?: number }
 
 const msgDay = (now: Date) => new Date(now.getTime() - 86_400_000);
 const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
@@ -245,7 +279,7 @@ const BOOT_MS = Date.now();
 /** What one deploy is: the commit it runs, else this process's start. Pure. */
 export const deployMark = (cfg: Pick<Config, 'engineCommit'>, bootMs = BOOT_MS) => cfg.engineCommit || `boot:${bootMs}`;
 
-interface Handle { reader: GmailReader; me: string; brain: GmailBrain | null; closeFacts: CloseFacts | null; out: GmailWatchResult; today: number; classified: { n: number }; catchUp?: boolean }
+interface Handle { reader: GmailReader; me: string; brain: GmailBrain | null; closeFacts: CloseFacts | null; clientOf: ClientOf | null; out: GmailWatchResult; today: number; classified: { n: number }; catchUp?: boolean }
 /** One email through the rules, the classifier, the importance threshold, the facts and the draft; posts the message. */
 async function handleEmail(db: Db, cfg: Config, h: Handle, m: GmailMsg, thread: GmailMsg[] | null, now: Date): Promise<void> {
   const { out, me, brain } = h;
@@ -261,7 +295,13 @@ async function handleEmail(db: Db, cfg: Config, h: Handle, m: GmailMsg, thread: 
     catch { out.reasons.push(`${m.subject.slice(0, 40)}: the classifier failed`); return; }
   }
   const imp = gmailImportance({ category: cls.category, needsAlex: cls.needsAlex, lastAlexAt: lastAlexAt || null, now: now.getTime() });
-  if (!imp.post) { out.quiet++; out.reasons.push(`${m.subject.slice(0, 40)}: ${imp.why}`); return; }
+  // A serious client-negative email from a CLIENT: Atlas's message and urgent call, whatever the importance rule says.
+  const neg = brain ? seriousNegative(cls.negative ?? 'none', m.text) : 'none';
+  let client: { id: string; name: string } | null = null;
+  if (neg !== 'none' && h.clientOf && !midConversation(lastAlexAt || null, now.getTime())) {
+    try { client = await h.clientOf(m.fromEmail); } catch { out.reasons.push(`${m.subject.slice(0, 40)}: client check failed`); }
+  }
+  if (!imp.post && !client) { out.quiet++; out.reasons.push(`${m.subject.slice(0, 40)}: ${imp.why}`); return; }
   const ev = pre.kind === 'meeting' && m.calendar ? icsEvent(m.calendar) : null;
   const meeting = pre.kind === 'meeting' || cls.category === 'meeting' ? { label: ev?.startMs ? whenLabel(ev.startMs, cfg.alexTimeZone, now.getTime()) : 'time not in the invite', cancelled: !!ev?.cancelled } : null;
   const facts = await gatherFacts(cfg, h.reader, h.closeFacts, m, thread);
@@ -275,7 +315,7 @@ async function handleEmail(db: Db, cfg: Config, h: Handle, m: GmailMsg, thread: 
   }
   if (!d.reply && !draftNote) draftNote = meeting ? 'No reply needed for the invite; tell me if you want one.' : 'No draft: tell me what to say and I\'ll write it.';
   const subject = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject || ''}`.trim();
-  const agent = cls.category === 'client_request' ? 'Atlas' : 'Cole';
+  const agent = cls.category === 'client_request' || client ? 'Atlas' : 'Cole';
   const name = m.fromName || m.fromEmail;
   // The From picker on the card, same as a draft made in chat (Alex 2026-12-04: "why not Cole?"): every "Send mail as"
   // address, the watched mailbox first (the default stays the address the email came to).
@@ -286,6 +326,13 @@ async function handleEmail(db: Db, cfg: Config, h: Handle, m: GmailMsg, thread: 
     ...(d.reply ? { send: { channel: 'gmail' as const, payload: { to: m.headers['reply-to'] ? parseFrom(m.headers['reply-to']).email || m.fromEmail : m.fromEmail, subject: subject.slice(0, 200), body: d.reply, from: me, fromOptions, threadId: m.threadId, ...(m.messageId ? { inReplyTo: m.messageId } : {}) } } } : {}),
   }, now);
   if (posted.length) { out.messages++; if (h.catchUp) out.caughtUp++; }
+  if (client && neg !== 'none') {
+    const id = await queueUrgent(db, cfg, clientNegativeItem({
+      source: 'email', id: m.id, client: client.name, kind: neg, said: cls.negativeSaid || d.said[0] || m.subject,
+      link: posted[0] ? `chat/Atlas/${posted[0].threadId}` : `clients/${client.id}`, ref: `gmail-in:${m.id}`,
+    }), now);
+    if (id) { out.urgent = (out.urgent ?? 0) + 1; out.reasons.push(`${m.subject.slice(0, 40)}: urgent call (${neg}, ${client.name})`); }
+  }
 }
 
 /** The switch-over look: unanswered sales emails of the last 12 hours, once per deploy. */
@@ -341,7 +388,8 @@ export async function gmailWatch(db: Db, cfg: Config, deps: GmailWatchDeps = {},
   const brain = deps.brain !== undefined ? deps.brain : defaultGmailBrain(cfg);
   const closeFacts = deps.closeFacts !== undefined ? deps.closeFacts : defaultCloseFacts(cfg);
   const today = Number((await db.query(`SELECT count(*)::int AS n FROM hq_chat_messages WHERE proactive AND dedupe_key LIKE 'gmail-in:%' AND created_at > $1`, [msgDay(now)])).rows[0].n);
-  const h: Handle = { reader, me, brain, closeFacts, out, today, classified: { n: 0 } };
+  const clientOf = deps.clientOf !== undefined ? deps.clientOf : defaultClientOf(deps.at);
+  const h: Handle = { reader, me, brain, closeFacts, clientOf, out, today, classified: { n: 0 } };
   try {
     if (!cursorMs) {
       // First look: what is already there is recorded, never messaged (the catch-up below surfaces the unanswered ones).

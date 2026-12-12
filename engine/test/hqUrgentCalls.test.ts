@@ -379,7 +379,7 @@ test('HQ: settings, test call and the last 10 calls are owner-only; the test cal
   assert.equal((await call('PUT', '/hq/api/urgent/settings', { cookie: member, body: { on: false } })).status, 403);
   assert.equal(sent.length, 0);
   const v = await call('GET', '/hq/api/urgent', { cookie: owner });
-  assert.equal(v.status, 200); assert.equal(v.body.state.on, true); assert.deepEqual(v.body.settings.types, { ready_to_sign: true, meeting_today: true, campaign_alert: true, system_down: true });
+  assert.equal(v.status, 200); assert.equal(v.body.state.on, true); assert.deepEqual(v.body.settings.types, { ready_to_sign: true, meeting_today: true, campaign_alert: true, client_negative: true, system_down: true });
   for (const secret of [ALEX, FROM, SID, TOKEN]) assert.ok(!v.text.includes(secret), 'no number or key in the answer');
   const t = await call('POST', '/hq/api/urgent/test', { cookie: owner, body: {} });
   assert.equal(t.status, 200, t.text); assert.equal(t.body.audio, 'agent');

@@ -7,6 +7,8 @@
 //                   (sean.ts hands it over with queueUrgent; conservative: urgentQueue.readyToSign)
 //   meeting_today   a meeting booked for later today (calendar.book, or an Emails row with Meeting Booked At)
 //   campaign_alert  a campaign auto-paused for bounces (bounce.check) or a launch refused (campaign.launch)
+//   client_negative (Atlas calls, 2026-12-11) a client is upset, disputes a bill or wants to leave/cancel/pause: a client
+//                   Slack channel message (slackWatch.ts) or a client's email (gmailWatch.ts); routine notes never call
 //   system_down     Riley: the engine queue is stuck, a core job keeps failing, or a Riley "system_down" report
 // How: once a minute (urgentTick) the detectors hand new items over (each item once: dedupe_key), then each
 // item is called: the message is spoken in that agent's own voice (OpenAI text to speech, voice.ts AGENT_VOICES),
@@ -34,6 +36,7 @@ import { EMAILS, EF, BK, val } from '../agents/emailsFields.js';
 import { URGENT_INFO, URGENT_TYPES, insertUrgent, isUrgentType, queueUrgent, sentence, urgentState, type UrgentItem, type UrgentType } from './urgentQueue.js';
 import type { ChatModel } from './chat.js';
 import { phoneText } from './smsFormat.js';
+import { adaTextsView } from './adaTexts.js';
 // Talk back on urgent calls (Alex 2026-11-30): the conversation after the message (only functions cross the import cycle).
 import { clipTag, gatherTag, handleTalk, talkSetup, type TalkSetup } from './urgentTalk.js';
 
@@ -116,7 +119,7 @@ export function callText(agent: string, what: string, need: string): string {
 /** The HQ link for a route ("thread/rec…" → https://hq.dulcy.io/#/thread/rec…). */
 export const hqLink = (cfg: Pick<Config, 'hqPublicUrl'>, route: string) => `${cfg.hqPublicUrl}/#/${/^[A-Za-z0-9_\-./%?=&]{1,200}$/.test(route) ? route : 'today'}`;
 /** The first line of Alex's text per type ("Echo: Ready to sign"). */
-export const TEXT_HEAD: Record<string, string> = { ready_to_sign: 'Ready to sign', meeting_today: 'Meeting booked for today', campaign_alert: 'Campaign alert', system_down: 'System down' };
+export const TEXT_HEAD: Record<string, string> = { ready_to_sign: 'Ready to sign', meeting_today: 'Meeting booked for today', campaign_alert: 'Campaign alert', client_negative: 'Client upset', system_down: 'System down' };
 /**
  * Alex's text for one item (Alex 2026-12-01, "this goes for any text"): "Echo: Ready to sign", a blank line, "• what
  * happened", "• what is needed", a blank line, "Details in HQ: https://hq.dulcy.io/#/thread/rec…". Pure.
@@ -297,20 +300,22 @@ export async function saveAudio(db: Db, cfg: Config, callId: number, mp3: Uint8A
 }
 
 // ---------- settings (the owner's switches) ----------
-export interface UrgentSettings extends Quiet { on: boolean; types: Record<UrgentType, boolean> }
-export const DEFAULT_URGENT: UrgentSettings = { on: true, quietStart: '22:00', quietEnd: '07:00', types: Object.fromEntries(URGENT_TYPES.map((t) => [t, true])) as Record<UrgentType, boolean> };
+/** adaTexts: Ada texts Alex first (hq/adaTexts.ts, 2026-12-11); its own switch, independent of the call switch. */
+export interface UrgentSettings extends Quiet { on: boolean; types: Record<UrgentType, boolean>; adaTexts: boolean }
+export const DEFAULT_URGENT: UrgentSettings = { on: true, quietStart: '22:00', quietEnd: '07:00', types: Object.fromEntries(URGENT_TYPES.map((t) => [t, true])) as Record<UrgentType, boolean>, adaTexts: true };
 export async function getUrgentSettings(db: Db): Promise<UrgentSettings> {
-  const r = (await db.query(`SELECT calls_on, quiet_start, quiet_end, types FROM hq_urgent_settings WHERE id=1`)).rows[0];
+  const r = (await db.query(`SELECT calls_on, quiet_start, quiet_end, types, ada_texts FROM hq_urgent_settings WHERE id=1`)).rows[0];
   if (!r) return { ...DEFAULT_URGENT, types: { ...DEFAULT_URGENT.types } };
   const types = { ...DEFAULT_URGENT.types };
   for (const t of URGENT_TYPES) if (typeof r.types?.[t] === 'boolean') types[t] = r.types[t];
-  return { on: r.calls_on, quietStart: HHMM.test(r.quiet_start) ? r.quiet_start : DEFAULT_URGENT.quietStart, quietEnd: HHMM.test(r.quiet_end) ? r.quiet_end : DEFAULT_URGENT.quietEnd, types };
+  return { on: r.calls_on, quietStart: HHMM.test(r.quiet_start) ? r.quiet_start : DEFAULT_URGENT.quietStart, quietEnd: HHMM.test(r.quiet_end) ? r.quiet_end : DEFAULT_URGENT.quietEnd, types, adaTexts: r.ada_texts !== false };
 }
-/** Change some switches: on, quietStart / quietEnd ("HH:MM", New York), types {type: true/false}. Returns the settings or the error text. */
+/** Change some switches: on, quietStart / quietEnd ("HH:MM", New York), types {type: true/false}, adaTexts. Returns the settings or the error text. */
 export async function saveUrgentSettings(db: Db, body: any): Promise<UrgentSettings | string> {
   const next = await getUrgentSettings(db);
   let changed = false;
   if (body?.on !== undefined) { if (typeof body.on !== 'boolean') return 'on is true or false.'; next.on = body.on; changed = true; }
+  if (body?.adaTexts !== undefined) { if (typeof body.adaTexts !== 'boolean') return 'adaTexts is true or false.'; next.adaTexts = body.adaTexts; changed = true; }
   for (const k of ['quietStart', 'quietEnd'] as const) {
     if (body?.[k] === undefined) continue;
     if (typeof body[k] !== 'string' || !HHMM.test(body[k])) return 'Quiet hours are times like 22:00 and 07:00.';
@@ -323,11 +328,11 @@ export async function saveUrgentSettings(db: Db, body: any): Promise<UrgentSetti
       next.types[k] = v; changed = true;
     }
   }
-  if (!changed) return 'Send on, quietStart, quietEnd or types.';
+  if (!changed) return 'Send on, quietStart, quietEnd, types or adaTexts.';
   await db.query(
-    `INSERT INTO hq_urgent_settings (id, calls_on, quiet_start, quiet_end, types, updated_at) VALUES (1,$1,$2,$3,$4,now())
-     ON CONFLICT (id) DO UPDATE SET calls_on=$1, quiet_start=$2, quiet_end=$3, types=$4, updated_at=now()`,
-    [next.on, next.quietStart, next.quietEnd, JSON.stringify(next.types)]);
+    `INSERT INTO hq_urgent_settings (id, calls_on, quiet_start, quiet_end, types, ada_texts, updated_at) VALUES (1,$1,$2,$3,$4,$5,now())
+     ON CONFLICT (id) DO UPDATE SET calls_on=$1, quiet_start=$2, quiet_end=$3, types=$4, ada_texts=$5, updated_at=now()`,
+    [next.on, next.quietStart, next.quietEnd, JSON.stringify(next.types), next.adaTexts]);
   return next;
 }
 
@@ -681,6 +686,8 @@ export async function urgentView(db: Db, cfg: Config, now = new Date()) {
     settings, quietNow: inQuiet(now, settings),
     types: URGENT_TYPES.map((t) => ({ key: t, ...URGENT_INFO[t] })),
     limits: { perHour: URGENT_LIMITS.perHour, perDay: URGENT_LIMITS.perDay, audioMinutes: URGENT_LIMITS.audioTtlMs / 60_000 },
+    // Ada texts Alex first (2026-12-11): server state, the daily cap and today's count (hq/adaTexts.ts).
+    ada: await adaTextsView(db, cfg, now),
     calls: rows.map((r) => {
       const o = outcomeOf(r.status, r.call_status);
       return {

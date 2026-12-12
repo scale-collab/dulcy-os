@@ -341,17 +341,19 @@ function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: () =
 }
 
 // ---------- Urgent phone calls (owner only, 2026-11-29) ----------
-type UrgentType = 'ready_to_sign' | 'meeting_today' | 'campaign_alert' | 'system_down';
+type UrgentType = 'ready_to_sign' | 'meeting_today' | 'campaign_alert' | 'client_negative' | 'system_down';
 interface UrgentCall {
   id: number; type: string; typeLabel: string; agent: string; what: string; at: string; outcome: string; outcomeLabel: string;
   seconds: number | null; waitingUntil: string | null; voice: string | null; sms: string | null; note: string; canHandle: boolean;
 }
 interface UrgentData {
   state: { on: boolean; reason: string; missing: string[] };
-  settings: { on: boolean; quietStart: string; quietEnd: string; types: Record<UrgentType, boolean> };
+  settings: { on: boolean; quietStart: string; quietEnd: string; types: Record<UrgentType, boolean>; adaTexts: boolean };
   quietNow: boolean;
   types: { key: UrgentType; label: string; sub: string; agent: string }[];
   limits: { perHour: number; perDay: number; audioMinutes: number };
+  /** Ada texts Alex first (2026-12-11): server state, the daily cap, texts sent today. */
+  ada?: { on: boolean; reason: string; perDay: number; sentToday: number; lastAt: string | null };
   calls: UrgentCall[];
 }
 const OUTCOME_TONE: Record<string, 'good' | 'warn' | 'bad' | 'plain' | 'info'> = { answered: 'good', no_answer: 'warn', failed: 'bad', calling: 'info', waiting: 'info', limited: 'warn' };
@@ -402,6 +404,13 @@ function UrgentCalls({ readOnly }: { readOnly: boolean }) {
         <li className="flex items-center gap-3 px-5 py-3.5">
           <div className="min-w-0 flex-1"><div className="text-[15px] font-medium text-fg">Call me for urgent things</div><div className="text-sm text-muted">Off: no calls or texts. Phone notifications stay as they are.</div></div>
           <Switch on={d.settings.on} label="Call me for urgent things" disabled={lock} onChange={() => void save({ on: !d.settings.on })} />
+        </li>
+        <li className="flex items-center gap-3 px-5 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-medium text-fg">Ada texts me first <span className="text-sm font-normal text-muted">· Ada</span></div>
+            <div className="text-sm text-muted">{d.ada && !d.ada.on ? d.ada.reason : `A short text with the HQ link when something needs you: a card holding up a send or launch, a card waiting over 4 working hours, a client message unread for an hour, something stuck. Not in quiet hours, at most ${d.ada?.perDay ?? 3} a day, never what a call already covered.${d.ada?.sentToday ? ` Sent today: ${d.ada.sentToday}.` : ''}`}</div>
+          </div>
+          <Switch on={d.settings.adaTexts !== false} label="Ada texts me first" disabled={readOnly || off || !d.ada?.on} onChange={() => void save({ adaTexts: d.settings.adaTexts === false })} />
         </li>
         {d.types.map((t) => (
           <li key={t.key} className="flex items-center gap-3 px-5 py-3.5">
