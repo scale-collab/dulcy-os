@@ -182,7 +182,11 @@ export class AreaStore {
     const t = this.table(tableId);
     const want = (fieldIds ?? []).length ? fieldIds.map((x) => { const f = areaField(t, x); if (!f) throw new PermanentError(`Database: unknown field "${x}" in ${t.name}`); return f; }) : t.fields;
     const ast = this.formula(formula);
-    const used = [...fieldsUsed(ast)].map((x) => { const f = areaField(t, x); if (!f) throw new PermanentError(`Database: unknown field {${x}} in ${t.name}`); return f; });
+    const named = [...fieldsUsed(ast)].map((x) => { const f = areaField(t, x); if (!f) throw new PermanentError(`Database: unknown field {${x}} in ${t.name}`); return f; });
+    // LAST_MODIFIED_TIME({field}) is answered from that field's own "last modified" field: read it too (missed 2026-12-12,
+    // so a WON row from yesterday was left out of the 2-day list).
+    const ids = new Set(named.map((f) => f.id));
+    const used = [...named, ...t.fields.filter((f) => f.type === 'lastModifiedTime' && f.refs?.length === 1 && ids.has(f.refs[0]) && !ids.has(f.id))];
     const sortF = opts.sortField ? areaField(t, opts.sortField) : undefined;
     if (opts.sortField && !sortF) throw new PermanentError(`Database: unknown sort field "${opts.sortField}" in ${t.name}`);
     const now = this.now();
