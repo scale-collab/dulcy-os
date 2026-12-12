@@ -2343,3 +2343,10 @@ CREATE TABLE IF NOT EXISTS untracked_write_claims (
   job_id     TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Step 4 (2026-12-12): Manual Emails Sent creates a thread row once per lead + campaign + mailbox (n8n's conversation_create_claims).
+CREATE TABLE IF NOT EXISTS manual_create_claims (
+  conversation_key TEXT PRIMARY KEY,
+  job_id           TEXT NOT NULL DEFAULT '',
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);

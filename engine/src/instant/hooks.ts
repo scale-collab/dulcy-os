@@ -128,6 +128,16 @@ export function bounceWriteJobs(cfg: Config, b: any, reason: string): TriggerSpe
   return [{ kind: 'inbox.bounce_write', recordId: `bounce-write:${key}`, input: { body }, reason }];
 }
 
+/** Step 4: the engine's Manual Emails Sent writer, one job per sent message (only with ENGINE_MANUAL_SENT_WRITES=on). The whole body is kept: the writer reads the lead, campaign, mailbox and reply. */
+export function manualSentWriteJobs(cfg: Config, b: any, reason: string): TriggerSpec[] {
+  if (!cfg.engineManualSentWrites) return [];
+  const d = b?.data ?? {};
+  const key = str(d.reply?.id) || str(d.reply?.uuid);
+  if (!key) return [];
+  const body = { event: { type: str(b?.event?.type), workspace_id: b?.event?.workspace_id ?? null, workspace_name: str(b?.event?.workspace_name) }, data: { reply: d.reply ?? null, lead: d.lead ?? null, campaign: d.campaign ?? null, sender_email: d.sender_email ?? null } };
+  return [{ kind: 'inbox.manual_sent_write', recordId: `manual-sent-write:${key}`, input: { body }, reason }];
+}
+
 /** Step 4 writer 3: the engine's untracked-reply writer, one job per reply (only with ENGINE_UNTRACKED_WRITES=on). */
 export function untrackedWriteJobs(cfg: Config, b: any, reason: string): TriggerSpec[] {
   if (!cfg.engineUntrackedWrites) return [];
@@ -157,7 +167,7 @@ export function routeEvent(source: HookSource, body: any, headers: http.Incoming
     const why = `EmailBison ${type} (${str(b.event?.workspace_name) || 'workspace ?'})`;
     if (['lead_replied', 'lead_interested', 'untracked_reply_received'].includes(type)) return { event: type, jobs: [...(type === 'untracked_reply_received' ? untrackedWriteJobs(cfg, b, why) : []), ...echoJobs(cfg, why), ...reconcileJobs(cfg, Number(b.event?.workspace_id) || 0, why)], kicks: [] };
     if (type === 'email_bounced') return { event: type, jobs: [...bounceWriteJobs(cfg, b, why), ...bounceJobs(cfg, Number(b.event?.workspace_id) || 0, str(b.event?.workspace_name), why)], kicks: [] };
-    if (type === 'manual_email_sent') return { event: type, jobs: seanIsOn(cfg) && cfg.seanFollowupsOn ? [{ kind: 'sean.followup', recordId: 'sean-followup', reason: why }] : [], kicks: [] };
+    if (type === 'manual_email_sent') return { event: type, jobs: [...manualSentWriteJobs(cfg, b, why), ...(seanIsOn(cfg) && cfg.seanFollowupsOn ? [{ kind: 'sean.followup', recordId: 'sean-followup', reason: why }] : [])], kicks: [] };
     return { event: type || 'unknown', jobs: [], kicks: [], ignored: 'event not used' };
   }
   if (source === 'n8n' || source === 'make') {
