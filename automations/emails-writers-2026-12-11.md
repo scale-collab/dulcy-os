@@ -36,6 +36,6 @@ only in HQ Inbox (which already sends through the engine).
 ## Order suggested for step 4 (each one Alex's OK)
 
 1. Bison Untracked Replies → engine inbox.reconcile (already writes these rows; no client messages).
-2. Manual Emails Sent, Bounce Data Tracker, Mark Interested (small, no client messages).
+2. Bounce Data Tracker (built, off), Bison Untracked Replies (built, off; posts in client Slack), Mark Interested. Manual Emails Sent moved to item 3: it depends on the history writer (DulcyCanonicalHistoryAdmissionV2), 2026-12-12.
 3. EmailBison intake + the history writer, in parts behind a switch (client Slack posts last).
 4. HeyReach intake. 5. Airtable inbox buttons, once Josh is fully on HQ Inbox. Then: bridge off, Postgres only.

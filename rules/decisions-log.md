@@ -756,3 +756,5 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-11: No deep-work routines for Echo, Scribe, Scout or Ledger for now (Atlas, Cole, Ada, Riley and Sienna only). | Alex
 - 2026-12-12: Sienna ideas floor: at least 4 main and 6 Raw every week, whatever the video count (code floor added). Dec 18: Alex records 3 Raw, not 4. Why: Alex "in the future it should be at least 4 main and 6 raw".
 - 2026-12-12: Emails and Reply Agent Events moved to Postgres in bridged mode (step 3 done), after `check` gave the same rows for every formula (16 and 3). Why: Alex ran the checks and moves. | Alex
+- 2026-12-12: Step 4 order changed: Manual Emails Sent is ported with the EmailBison intake and the history writer (it calls DulcyCanonicalHistoryAdmissionV2, a 54k-character code step), not as a small writer. Untracked Replies built instead (off). Why: the history writer is shared; porting it twice would split the ledger. | Ada
+- 2026-12-12: The engine's untracked writer keeps a reply n8n's second classifier calls Interested, as Not Sure (n8n drops it: no branch). Why: no lost replies (rule 2026-11-28). | Ada

@@ -143,6 +143,8 @@ export interface Config {
   seanFollowupsOn: boolean;
   /** Airtable step 4: the engine writes EmailBison bounces to Emails (agents/bounceWrite.ts) instead of n8n's Bounce Data Tracker. ENGINE_BOUNCE_WRITES=on. */
   engineBounceWrites: boolean;
+  /** Step 4 writer 3: the engine writes EmailBison untracked replies into Emails (n8n's Bison Untracked Replies). Off by default. */
+  engineUntrackedWrites: boolean;
   /** Account health loop (rest / retest / replace) every N minutes (0 = off); only placement tests created after accountHealthFrom. */
   accountHealthEveryMin: number;
   /** Ada's morning brief: on (ADA_BRIEF=on) posts weekdays at ADA_BRIEF_HOUR ET to ADA_CHANNEL (default Alex's DM). */
@@ -808,6 +810,7 @@ export function loadConfig(env = process.env): Config {
     kpiTargets: kpiTargetsFrom(env),
     seanFollowupsOn: (env.SEAN_FOLLOWUPS || 'off').toLowerCase() === 'on',
     engineBounceWrites: (env.ENGINE_BOUNCE_WRITES || 'off').toLowerCase() === 'on',
+    engineUntrackedWrites: (env.ENGINE_UNTRACKED_WRITES || 'off').toLowerCase() === 'on',
     accountHealthEveryMin: num('ACCOUNT_HEALTH_EVERY_MIN', 0, env),
     adaBriefOn: (env.ADA_BRIEF || 'off').toLowerCase() === 'on',
     adaBriefHour: num('ADA_BRIEF_HOUR', 8, env),
