@@ -298,6 +298,9 @@ test('Sienna idea quota: the week\'s videos plus a handful more (main 2 → 4, R
   assert.equal(ideaQuota(2), 4);
   assert.equal(ideaQuota(4), 6);
   assert.equal(ideaQuota(1), 3);
+  assert.equal(ideaQuota(1, 'Alex Woung'), 4, 'main: never fewer than 4');
+  assert.equal(ideaQuota(2, 'Alex Woung Raw'), 6, 'Raw: never fewer than 6');
+  assert.equal(ideaQuota(5, 'Alex Woung Raw'), 7, 'more videos still means more ideas');
   const { scaledQuota } = await import('../src/agents/sienna.js');
   assert.deepEqual(scaledQuota({ 'Alex Woung': 4, 'Alex Woung Raw': 8 }, 24), { 'Alex Woung': 8, 'Alex Woung Raw': 16 });
   assert.deepEqual(scaledQuota({ 'Alex Woung': 4, 'Alex Woung Raw': 8 }, 0), { 'Alex Woung': 4, 'Alex Woung Raw': 8 });
