@@ -190,6 +190,12 @@ function fieldVal(f: AreaField, row: Row, ctx: EvalCtx): Val {
   return String(raw);
 }
 
+/** The table's "last modified" field that watches exactly this one field, if there is one. */
+function watchField(table: AreaTable, name: string): AreaField | undefined {
+  const target = areaField(table, name);
+  return target ? table.fields.find((x) => x.type === 'lastModifiedTime' && x.refs?.length === 1 && x.refs[0] === target.id) : undefined;
+}
+
 const FORMULAS = new Map<string, Node>();
 /** A field's own formula, parsed once. */
 function parsedFormula(src: string): Node {
@@ -255,8 +261,7 @@ function call(fn: string, args: Node[], row: Row, ctx: EvalCtx): Val {
     case 'LAST_MODIFIED_TIME': {
       // LAST_MODIFIED_TIME({field}): the table's own "last modified" field that watches exactly that field, when there is one.
       if (args[0]?.k === 'field') {
-        const target = areaField(ctx.table, args[0].name);
-        const watch = target && ctx.table.fields.find((x) => x.type === 'lastModifiedTime' && x.refs?.length === 1 && x.refs[0] === target.id);
+        const watch = watchField(ctx.table, args[0].name);
         if (watch) return toDate(String(row.fields[watch.id] ?? '')) ?? null;
       }
       return row.modifiedAt;
@@ -398,7 +403,12 @@ function one(n: Node, table: AreaTable, now: Date, params: unknown[], st: { exac
     const at = toDate(evaluate(n.args[1], { id: '', createdTime: now, modifiedAt: now, fields: {} }, { table, now }));
     if (!at) return 'FALSE';
     const cmp = n.fn === 'IS_AFTER' ? '>' : '<';
-    if (x.k === 'call' && x.fn === 'LAST_MODIFIED_TIME') return `modified_at ${cmp} ${p(at.toISOString())}::timestamptz`;
+    if (x.k === 'call' && x.fn === 'LAST_MODIFIED_TIME') {
+      // LAST_MODIFIED_TIME({field}) reads the field's own "last modified" field when the table has one, as evaluate() does.
+      const w = x.args[0]?.k === 'field' ? watchField(table, x.args[0].name) : undefined;
+      if (w) return `(fields->>'${safeId(w.id)}') ${cmp} ${p(at.toISOString())}`;
+      return `modified_at ${cmp} ${p(at.toISOString())}::timestamptz`;
+    }
     if (x.k === 'call' && x.fn === 'CREATED_TIME') return `created_time ${cmp} ${p(at.toISOString())}::timestamptz`;
     if (x.k === 'field') {
       const f = areaField(table, x.name);

@@ -251,3 +251,14 @@ test('a cleared rich-text cell ("\\n") is empty, as Airtable counts it (seen 202
   const sql = pushdown(notEmpty, t, new Date(), params).where.join(' ');
   assert.match(sql, /btrim\(coalesce\(\(fields->>'fldjG76LvUTv60Pzj'\),''\), E'\\n'\) <> ''/);
 });
+
+test('LAST_MODIFIED_TIME({Opportunity Status}) reads "Opp Last Modified" in Postgres too, not the row\'s last change', () => {
+  const t = AREA_BY_KEY.get('emails')!;
+  const params: unknown[] = [];
+  const r = pushdown(parse(`AND({Opportunity Status}='WON',IS_AFTER(LAST_MODIFIED_TIME({Opportunity Status}),DATEADD(NOW(),-2,'days')))`), t, new Date('2026-12-12T15:00:00Z'), params);
+  assert.match(r.where.join(' '), /\(fields->>'fldyV4GjdXt6vadxb'\) > \$2/);
+  assert.equal(r.complete, true);
+  // A row changed today whose status went WON 5 days ago is not in the list.
+  const row: Row = { id: 'rec1', createdTime: new Date(), modifiedAt: new Date('2026-12-12T14:00:00Z'), fields: { fldfPPfvAoXw04LVs: 'WON', fldyV4GjdXt6vadxb: '2026-12-07T10:00:00.000Z' } };
+  assert.equal(matches(parse(`IS_AFTER(LAST_MODIFIED_TIME({Opportunity Status}),DATEADD(NOW(),-2,'days'))`), row, { table: t, now: new Date('2026-12-12T15:00:00Z') }), false);
+});
