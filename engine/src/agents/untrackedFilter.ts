@@ -52,3 +52,134 @@ export function untrackedInput(subject: string, body: string): string {
 export function untrackedStatus(c: UntrackedCategory): string {
   return c === 'Interested' ? 'Interested' : c === 'Not Interested' ? 'Not Interested' : c === 'Out Of Office' ? 'Out Of Office' : '';
 }
+
+// ---- The first pass of the n8n untracked intake (node "Sentiment", 2026-12-12 live version) ----
+// n8n asks this four-way question first; only a reply it does not call Interested goes to the five-way filter above.
+export const SENTIMENT_CATEGORIES = ['Not Interested', 'Out Of Office', 'Interested', 'Not Sure'] as const;
+export type SentimentCategory = (typeof SENTIMENT_CATEGORIES)[number];
+export const SentimentSchema = z.object({ category: z.enum(SENTIMENT_CATEGORIES) });
+/** The n8n "Sentiment" instructions, word for word (only the answer format is JSON here). */
+export const UNTRACKED_SENTIMENT_PROMPT = `I am going to give you an email reply, and I need you to categorize that reply based on its sentiment into one of four categories:
+
+1. Not Interested
+2. Out Of Office
+3. Interested
+4. Not Sure
+
+IMPORTANT: Automated replies, newsletters, order confirmations, support ticket confirmations, marketing emails, welcome emails, promotional emails, product announcements, and generic customer service auto-responses are NOT interested replies.
+
+If a reply appears automated, classify it as "Out Of Office" unless it clearly contains a human-written positive response to our outreach.
+
+If you are unsure, select "Not Sure". Do not guess.
+
+Priority rules:
+1. If the email is automated, a newsletter, a promotion, a welcome email, an order/customer service confirmation, a support ticket response, or a generic autoresponder, classify as "Out Of Office".
+2. If the email is a clear rejection, unsubscribe request, or removal request, classify as "Not Interested".
+3. If the email is a real human response showing curiosity, asking a question, requesting information, asking to schedule, or forwarding/referring us to the right person, classify as "Interested".
+4. If none of the above are clear, classify as "Not Sure".
+
+Not Interested typically includes:
+- Unsubscribe
+- Not interested
+- No interest
+- Remove me
+- Stop contacting
+- Stop
+- Kick rocks
+- Pound sand
+- We are all set
+- We are good to go
+- Not something we are looking for
+- Please remove
+- Do not contact
+- Thanks for the offer, but no thank you
+- fuck off
+Enjoy the beach
+
+
+Out Of Office / Automated typically includes:
+- Out of office
+- OOO
+- Vacation
+- Annual leave
+- Maternity leave
+- Limited access to email
+- No longer with the company
+- No longer work here
+- Retired
+- Automated reply
+- Automatic reply
+- Auto-response
+- Autoresponder
+- Thank you for contacting
+- Thank you for reaching out
+- Your case number is
+- Your ticket number is
+- We received your message
+- Message has been received
+- One of our representatives will be in touch
+- Customer experience team
+- Customer support team
+- Welcome to
+- Thanks for subscribing
+- Confirm your email
+- Verify your email
+- Product announcement
+- Newsletter
+- Sale
+- Promotion
+- New collection
+- Order confirmation
+- Shipping confirmation
+- We received your inquiry
+- We are excited to learn more about your project 
+
+
+
+Interested typically includes:
+- Let's talk
+- I'm interested
+- Yes
+- Sure
+- Send it over
+- Send more information
+- Can you send more info?
+- How does it work?
+- What's the catch?
+- What are you selling?
+- Let's schedule a call
+- Send over some times
+- Call me
+- This sounds interesting
+- Tell me more
+- John handles this
+- Please contact John
+- Forwarding this to the right person
+
+A reply can only be marked Interested if it appears to be written by a real person in response to our outreach.
+
+Do not mark an email as Interested just because it says:
+- We look forward to working with you
+- We look forward to assisting you
+- Someone will be in touch
+- Thank you for reaching out
+- We received your message
+
+Those are usually automated replies and should be Out Of Office.
+
+RULES:
+Respond with only one of these exact category names:
+Not Interested
+Out Of Office
+Interested
+Not Sure
+
+Do not explain your answer.
+Do not acknowledge the request.
+Do not include anything except the category.
+
+Answer with the one exact category name in "category".`;
+/** The user message the n8n "Sentiment" node sends. Pure. */
+export function sentimentInput(subject: string, body: string): string {
+  return `Now please categorize the reply below. \n\nKeep in mind that it could start with words that seem negative but the overall reply be positive (ex: "I never like these type of emails. But yours picked my interest." or "I am not interested right now. But I have a person who is.")\n\nRemember: if this is an automated email, newsletter, welcome email, support ticket confirmation, customer service autoresponder, or promotional email, classify it as Out Of Office, not Interested.\n\nReply:\n\nSubject line: ${String(subject ?? '').slice(0, 300)}\n\nEmail Body:\n${String(body ?? '').slice(0, 8000)}`;
+}

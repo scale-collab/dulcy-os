@@ -2336,3 +2336,10 @@ CREATE TABLE IF NOT EXISTS bounce_write_claims (
   job_id           TEXT NOT NULL DEFAULT '',
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Step 4 writer 3 (2026-12-12): one untracked reply is written once, even if EmailBison sends it twice.
+CREATE TABLE IF NOT EXISTS untracked_write_claims (
+  reply_id   TEXT PRIMARY KEY,
+  job_id     TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
