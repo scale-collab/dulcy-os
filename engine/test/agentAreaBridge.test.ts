@@ -262,3 +262,11 @@ test('LAST_MODIFIED_TIME({Opportunity Status}) reads "Opp Last Modified" in Post
   const row: Row = { id: 'rec1', createdTime: new Date(), modifiedAt: new Date('2026-12-12T14:00:00Z'), fields: { fldfPPfvAoXw04LVs: 'WON', fldyV4GjdXt6vadxb: '2026-12-07T10:00:00.000Z' } };
   assert.equal(matches(parse(`IS_AFTER(LAST_MODIFIED_TIME({Opportunity Status}),DATEADD(NOW(),-2,'days'))`), row, { table: t, now: new Date('2026-12-12T15:00:00Z') }), false);
 });
+
+test('store: a WON row from yesterday is in the 2-day list (the "Opp Last Modified" field is read from Postgres, 2026-12-12)', { skip }, async () => {
+  const store = new AreaStore(db, { now: () => new Date('2026-12-12T15:00:00.000Z') });
+  await store.putCopied(E.id, { id: rec(7), fields: { fldfPPfvAoXw04LVs: 'WON', fldyV4GjdXt6vadxb: '2026-12-11T19:03:00.000Z', [F.lmt]: '2026-12-11T19:11:21.000Z' } }, 'bridge', true);
+  await store.putCopied(E.id, { id: rec(8), fields: { fldfPPfvAoXw04LVs: 'WON', fldyV4GjdXt6vadxb: '2026-12-01T10:00:00.000Z', [F.lmt]: '2026-12-12T14:00:00.000Z' } }, 'bridge', true);
+  const got = await store.list(E.id, `OR(IS_AFTER({Meeting Booked At},DATEADD(NOW(),-2,'days')),AND({Opportunity Status}='WON',IS_AFTER(LAST_MODIFIED_TIME({Opportunity Status}),DATEADD(NOW(),-2,'days'))))`, [F.status], 100);
+  assert.deepEqual(got.map((r) => r.id), [rec(7)]);
+});
